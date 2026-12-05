@@ -644,7 +644,7 @@ GET http://localhost:8080/actuator/heapdump -> 404
 `.github/workflows/ci.yml` runs `mvn -B -ntp verify` on every push and pull request against a
 PostgreSQL 16 service, on the dev profile. There is no deploy job and no public URL.
 
-Green verify run: <paste the Actions run URL here>
+Green verify run: https://github.com/Uni-courses-CSS3004-ENG-1/tutorly/actions/runs/47496094958
 
 ## Run it
 
