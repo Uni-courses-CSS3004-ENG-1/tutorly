@@ -3,7 +3,8 @@ package com.endev.tutoring.config;
 import com.endev.tutoring.TutoringApplication;
 
 import com.endev.tutoring.client.DownstreamProperties;
-import com.endev.tutoring.client.LoggingPaymentClient;
+import com.endev.tutoring.client.HttpPaymentClient;
+import com.endev.tutoring.client.PaymentPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -18,11 +19,10 @@ import java.time.Duration;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 // Boots the whole application on the dev profile and reads the values Spring actually bound,
-// not the yaml text. Nothing here opens a socket to port 9090: the payment client only holds
-// the address until Lab 6 makes the call.
+// not the yaml text. Nothing here opens a socket to port 9090: no test confirms a lesson.
 @SpringBootTest(classes = TutoringApplication.class)
 @ActiveProfiles("dev")
 class DevProfileTest {
@@ -34,7 +34,7 @@ class DevProfileTest {
     private DownstreamProperties downstream;
 
     @Autowired
-    private LoggingPaymentClient paymentClient;
+    private PaymentPort payments;
 
     @Nested
     @DisplayName("the dev profile")
@@ -65,10 +65,10 @@ class DevProfileTest {
     @DisplayName("the payment adapter")
     class PaymentAdapter {
 
-        // the outbound port is configured with the bound values, not a copy of them
+        // the port is the real HTTP adapter, built by ClientConfig from the bound values
         @Test
-        void receivesTheSameDownstreamProperties() {
-            assertSame(downstream, paymentClient.downstream());
+        void isTheHttpClient() {
+            assertInstanceOf(HttpPaymentClient.class, payments);
         }
     }
 }

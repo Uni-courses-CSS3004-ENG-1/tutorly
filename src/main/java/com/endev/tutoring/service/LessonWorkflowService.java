@@ -22,7 +22,7 @@ import java.util.UUID;
 // loads the row, checks it is the caller's lesson, asks the rules, and writes the new status.
 //
 // | Move     | From -> to              | Who                                   | Money          |
-// | confirm  | REQUESTED -> CONFIRMED  | TUTOR (the locked action)             | hold placed    |
+// | confirm  | REQUESTED -> CONFIRMED  | TUTOR (the locked action)             | hold (HTTP)    |
 // | complete | CONFIRMED -> COMPLETED  | TUTOR                                 | hold released  |
 // | cancel   | REQUESTED/CONFIRMED ->  | the lesson's TUTOR or its STUDENT     | refund if held |
 //
@@ -69,8 +69,14 @@ public class LessonWorkflowService {
         LessonEntity row = lessons.find(id).orElseThrow(() -> new LessonNotFoundException(id));
         checkItIsTheirLesson(row, actor, studentMayDoIt);
         Lesson lesson = LessonMapper.toLesson(row);
+        // A retry of a move that already happened (the page resent confirm): answer with the row
+        // and call nobody, so the student's money is never held twice.
+        if (lesson.status() == to) {
+            return lesson;
+        }
         try {
-            // the rules, then the payment call: hold, release or refund
+            // the rules, then the payment call. The hold is REQUIRED: if it throws DownstreamUnavailable
+            // or DownstreamRejected, the next line never runs and the row stays REQUESTED.
             moves.move(lesson.businessKey(), lesson.status(), to);
         } catch (IllegalStateException refused) {
             throw new LessonTransitionException(refused.getMessage());

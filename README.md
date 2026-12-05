@@ -39,7 +39,7 @@ com.endev.tutoring/
   dto/          Create...Request and ...Response for lesson, tutor and student, ApiError, VendorLessonPayload
   exception/    DuplicateLessonException, DuplicateEmailException, LessonNotFoundException,
                 TutorNotFoundException, StudentNotFoundException, GlobalExceptionHandler (@RestControllerAdvice)
-  client/       PaymentPort, LoggingPaymentClient, DownstreamProperties (@ConfigurationProperties)
+  client/       PaymentPort, HttpPaymentClient (RestClient), DownstreamProperties (@ConfigurationProperties)
   config/       RuleConfig, ClientConfig
   demo/         LessonDemoRunner (prints the lesson process on start-up)
 ```
@@ -313,14 +313,14 @@ the numbered comments in `SecurityConfig`.
 |---|---|---|---|---|
 | 1 | `POST /api/v1/auth/login`, `POST /api/v1/auth/register` | anyone | anyone | allowed |
 | 2 | The page: `GET /`, `/index.html`, `/app.css`, `/app.js` | anyone | anyone | allowed |
-| 3 | `GET /actuator/health`, `GET /actuator/info` | anyone | anyone | allowed |
+| 3 | `GET /actuator/**`: only `health` and `info` are exposed, every other path is **404** | anyone | anyone | allowed |
 | 4 | springdoc: `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs/**` | anyone | anyone | allowed |
 | 5 | The public catalogue: `GET /api/v1/tutors` (this exact path only) | anyone | anyone | allowed |
 | 6 | Confirm or complete a lesson: `POST /api/v1/lessons/{id}/confirm`, `/complete` | **403** | yes | 401 |
 | 7 | Book a tutor: `POST /api/v1/lessons/book` | yes | **403** | 401 |
 | 8 | `GET /api/me` | yes | yes | 401 |
 | 9 | Everything else in `/api/v1/**`: create and read lessons, tutors and students, `mine`, `cancel`, `account` | yes | yes | 401 |
-| 10 | Anything else, including `/actuator/env` and `/actuator/heapdump` | 403 | 403 | 401 |
+| 10 | Anything else | 403 | 403 | 401 |
 
 `SecurityConfig` is this table in code. Rows 6 and 7 sit above row 9: with the wide rule first, a
 student would match it and confirm. Row 5 names one exact path, so `/api/v1/tutors/{id}` still needs a
@@ -420,7 +420,7 @@ if the dev secret or a plain-text password prefix appears there.
 
 401 and 403 are decided in the filters, before any controller, so `@RestControllerAdvice` never
 sees them. `SecurityErrors` is the entry point and the access-denied handler and writes the Lab 4
-error record, with the same `X-Correlation-Id` echo-or-mint rule as the advice.
+error record, with the id `CorrelationFilter` chose (see *Correlation id* below).
 
 | Check, in order | Fails as |
 |---|---|
@@ -517,8 +517,8 @@ the committed files never set an active profile.
 `DownstreamProperties` binds `app.downstream.base-url` and `app.downstream.timeout` with
 `@ConfigurationProperties`. The timeout is a `Duration` (`2s`), not an int multiplied in Java. Both
 values are validated, so a profile without them fails at start-up rather than at the first payment.
-`ClientConfig` registers the type and `LoggingPaymentClient` receives it. No call is made yet:
-Lab 6 adds the HTTP call and enforces the timeout.
+`ClientConfig.downstream` builds the `RestClient` from it: base URL, connect timeout and read timeout
+are that one `Duration`. The `200ms` value exists only in `HttpPaymentClientTest`.
 
 ## Actuator
 
@@ -529,7 +529,7 @@ datasource URL.
 |---|---|
 | `GET /actuator/health` | **200** `{"status":"UP"}` |
 | `GET /actuator/info` | **200** with the product name |
-| `GET /actuator/env`, `/heapdump`, `/beans`, `/shutdown` | **401** without a token, **403** with one; never the payload |
+| `GET /actuator/env`, `/heapdump`, `/metrics`, `/beans`, `/shutdown` | **404**, with or without a token: not exposed, so they do not exist |
 
 ## Tests
 
@@ -556,7 +556,10 @@ datasource URL.
 | `OpenApiContractTest` | `@SpringBootTest` + MockMvc | `/v3/api-docs` lists 201, 400, 409 on create and 200, 404 on get, the required fields, and no entity schema. |
 | `DownstreamPropertiesTest` | `ApplicationContextRunner` | `app.downstream` binds a URI and a `Duration`; a missing value stops the start-up. |
 | `ProfileFilesTest` | Unit, reads the yaml text | The shared file holds no URL or password and defaults to `dev`; dev is localhost; prod is only env placeholders; the error leak and actuator exposure settings; no URL literal in `src/main/java`. |
-| `DevProfileTest` | `@SpringBootTest` on `dev` | The bound values after a real boot: `http://localhost:9090`, 2 seconds, the localhost `css` database, and the same properties inside the payment adapter. No socket is opened. |
+| `DevProfileTest` | `@SpringBootTest` on `dev` | The bound values after a real boot: `http://localhost:9090`, 2 seconds, the localhost `css` database, and the port is the `HttpPaymentClient`. No socket is opened. |
+| `HttpPaymentClientTest` | Unit, real socket, no Spring | JDK `HttpServer` on `127.0.0.1`: a 1-second sleep against a 200ms client is `DownstreamUnavailable`; a fast 503 is unavailable after exactly 1 call; 400 is rejected after 1 call; connection refused is unavailable; the outbound POST carries `X-Correlation-Id`; 429/5xx vs other 4xx mapping. |
+| `CorrelationFilterTest` | `@WebMvcTest` + `SecurityConfig` + `CorrelationFilter` | A clean header is echoed; no header, 65 characters or a space become one UUID that is the same in the header and the body; 401 and 403 bodies carry the filter's id; the `/error` dispatch keeps it. |
+| `PaymentDownstreamTest` | `@SpringBootTest` + MockMvc on PostgreSQL + stub provider | The Downstream column: 503/429 -> 503 `DOWNSTREAM`, 400 -> 422 `DOWNSTREAM_REJECTED`, row stays `REQUESTED`, 1 POST each; 201 -> `CONFIRMED`, a repeat confirm makes no second call; the log line has `correlationId=` and no subject or token. |
 | `ActuatorTest` | `@SpringBootTest` + MockMvc | Health is 200 UP without details, info names the product, and `env`, `heapdump`, `beans`, `shutdown` are 404. |
 | `SecurityRulesTest` | `@WebMvcTest` + `SecurityConfig`, services mocked, `jwt()` | The README rules table: no token 401 `UNAUTHENTICATED`, a student's confirm 403 `FORBIDDEN`, a tutor's confirm 200 with the token's subject as actor, a refused move 409, `/api/me`, health open; refused calls never reach the mocks. |
 | `AuthControllerTest` | `@WebMvcTest` + `SecurityConfig` | Login 200 with `Bearer` and 900, both bad logins the same 401, blank fields 400 without a password check. A refused login logs `login refused for <name> [<correlationId>]`: never the password, one line even if the name holds a line break, and the same id as the error body. |
@@ -577,6 +580,71 @@ They never DROP the table: doing so would leave Flyway history saying the migrat
 table was gone. The JPA slice uses the real PostgreSQL database, keeps the existing application
 context and exception translation configuration, and lets Flyway migrate before Hibernate
 validates.
+
+## Downstream
+
+One call to another system: the **payment hold**, `POST {app.downstream.base-url}/payments/holds`
+with body `{"lesson":"<business key>"}` and header `X-Correlation-Id`. It is a **required call before
+the status change**: `POST /api/v1/lessons/{id}/confirm` moves `REQUESTED -> CONFIRMED` only after the
+provider has held the student's money. **A timeout fails the confirm**: the portal sees **503**
+`DOWNSTREAM` and the lesson stays `REQUESTED`.
+
+| | Required call: payment hold before `CONFIRMED` |
+|---|---|
+| When | Before the status change; `row.setStatus` runs only after the hold returned 2xx |
+| Timeout (2s), connection refused, 429 or 5xx | `DownstreamUnavailable` -> **503** `DOWNSTREAM`, `downstream unavailable`. Row unchanged: `REQUESTED` |
+| Other 4xx (400, 401, 404, 409) | `DownstreamRejected` -> **422** `DOWNSTREAM_REJECTED`, `downstream rejected the request`. Row unchanged: `REQUESTED` |
+| What we log | One INFO line: `correlationId=<id> ... payment hold for LES-... failed: downstream 503`. No subject, name, password or token |
+| Second time | The POST is attempted **once**, no retry loop. If the lesson is already `CONFIRMED`, confirm returns it (200) and does **not** call the provider again |
+
+- `DownstreamUnavailable` and `DownstreamRejected` extend `RuntimeException`, live in `model` (our
+  domain package, no Spring import) and are the only exceptions `HttpPaymentClient` lets out.
+- springdoc lists **422** and **503** on the confirm operation.
+- Release (on complete) and refund (on cancel) stay log lines: this lab allows one outbound call.
+- No read to retry: the product has no GET on the payment provider.
+
+### Correlation id
+
+`CorrelationFilter` runs at `HIGHEST_PRECEDENCE`, before Spring Security. It keeps a caller's
+`X-Correlation-Id` when it is 1-64 characters with no whitespace, otherwise it mints one UUID. That one
+value is in the response header, MDC, every error body (400, 401, 403, 404, 409, 422, 503: the advice and
+`SecurityErrors` read it with `CorrelationId.current()`, nothing else mints), the outbound POST header,
+and every log line via `logging.pattern.level: "%5p correlationId=%X{correlationId:-}"`.
+
+We ship two signals: **logs** (with `correlationId=`) and **metrics**. The metrics are in-process:
+the `RestClient` is built from Boot's `RestClient.Builder`, so Micrometer times every call.
+`GET /actuator/metrics` stays **404**; `exposure.include` is `health,info`.
+
+## Docker and CI
+
+The image is a JRE and one jar (`Dockerfile`, two stages), runs as user `app` (uid 10001), and holds
+no password: every secret is a `-e` at `docker run`. PostgreSQL runs on the host, not in the image.
+
+```text
+docker compose up -d
+docker build -t tutoring-marketplace:local .
+docker run --rm -p 8080:8080 \
+  -e SPRING_PROFILES_ACTIVE=prod \
+  -e CSS_DB_URL=jdbc:postgresql://host.docker.internal:5432/css \
+  -e CSS_DB_USER=css \
+  -e CSS_DB_PASSWORD=css \
+  -e CSS_JWT_SECRET=<32+ characters> \
+  -e CSS_DOWNSTREAM_URL=http://host.docker.internal:9090 \
+  tutoring-marketplace:local
+```
+
+```text
+GET http://localhost:8080/actuator/health   -> 200 {"status":"UP"}
+GET http://localhost:8080/actuator/env      -> 404
+GET http://localhost:8080/actuator/heapdump -> 404
+```
+
+`localhost` inside the container is the container, so the database URL uses `host.docker.internal`.
+
+`.github/workflows/ci.yml` runs `mvn -B -ntp verify` on every push and pull request against a
+PostgreSQL 16 service, on the dev profile. There is no deploy job and no public URL.
+
+Green verify run: https://github.com/Uni-courses-CSS3004-ENG-1/tutorly/actions/runs/47496094958
 
 ## Run it
 
@@ -599,13 +667,10 @@ Current version of schema "public": << Empty Schema >>
 Migrating schema "public" to version "1 - create lesson"
 Migrating schema "public" to version "2 - add tutor"
 Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.007s)
-Payment provider configured at http://localhost:9090 with a PT2S timeout; no call is made yet
 Tomcat started on port 8080 (http) with context path '/'
 Lesson LES-2026-0042 arrived from the vendor as REQUESTED
   REQUESTED -> COMPLETED: forbidden (An unpaid lesson cannot be completed)
-  payment: hold for LES-2026-0042
   REQUESTED -> CONFIRMED: allowed
-  payment: release to the tutor for LES-2026-0042
   CONFIRMED -> COMPLETED: allowed
   COMPLETED -> CANCELLED: forbidden (Cannot move a lesson from COMPLETED to CANCELLED)
 Lesson LES-2026-0042 ends as COMPLETED
@@ -636,7 +701,7 @@ curl -i localhost:8080/api/me -H "Authorization: Bearer $STUDENT"               
 curl -i -X POST localhost:8080/api/v1/lessons/<uuid>/confirm -H "Authorization: Bearer $STUDENT"  # 403, still REQUESTED
 curl -i -X POST localhost:8080/api/v1/lessons/<uuid>/confirm -H "Authorization: Bearer $TUTOR"    # 200 CONFIRMED
 curl -i localhost:8080/actuator/health                                              # 200 {"status":"UP"}
-curl -i localhost:8080/actuator/env                                                 # 401
+curl -i localhost:8080/actuator/env                                                 # 404
 ```
 
 The contract is at `http://localhost:8080/swagger-ui.html`.

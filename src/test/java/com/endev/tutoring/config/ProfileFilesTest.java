@@ -62,6 +62,14 @@ class ProfileFilesTest {
         }
 
         @Test
+        void logsTheCorrelationIdAndFallsBackToPort8080() throws IOException {
+            PropertySource<?> shared = yaml("application.yaml");
+            assertAll(
+                    () -> assertEquals("%5p correlationId=%X{correlationId:-}", text(shared, "logging.pattern.level")),
+                    () -> assertEquals("${PORT:8080}", text(shared, "server.port")));
+        }
+
+        @Test
         void disablesBootErrorDetails() throws IOException {
             PropertySource<?> shared = yaml("application.yaml");
             assertAll(

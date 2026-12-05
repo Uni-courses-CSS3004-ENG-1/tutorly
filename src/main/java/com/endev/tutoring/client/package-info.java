@@ -1,2 +1,2 @@
-// Calls to other systems. LoggingPaymentClient stands in for the payment provider.
+// Calls to other systems. HttpPaymentClient is the payment provider's adapter: one POST per hold.
 package com.endev.tutoring.client;

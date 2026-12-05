@@ -60,6 +60,8 @@ class OpenApiContractTest {
                     .andExpect(jsonPath("$.paths['/api/v1/lessons/{id}/confirm'].post.responses['401']").exists())
                     .andExpect(jsonPath("$.paths['/api/v1/lessons/{id}/confirm'].post.responses['403']").exists())
                     .andExpect(jsonPath("$.paths['/api/v1/lessons/{id}/confirm'].post.responses['409']").exists())
+                    .andExpect(jsonPath("$.paths['/api/v1/lessons/{id}/confirm'].post.responses['422']").exists())
+                    .andExpect(jsonPath("$.paths['/api/v1/lessons/{id}/confirm'].post.responses['503']").exists())
                     .andExpect(jsonPath("$.paths['/api/me'].get.responses['200']").exists())
                     .andExpect(jsonPath("$.paths['/api/me'].get.responses['401']").exists())
                     .andExpect(jsonPath("$.components.schemas.TokenResponse.properties.accessToken").exists())

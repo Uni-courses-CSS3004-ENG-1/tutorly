@@ -16,7 +16,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,8 +88,8 @@ public class AuthController {
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ApiError.class)))
     })
-    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest body, HttpServletRequest request) {
-        Authentication user = checkPassword(body, request);
+    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest body) {
+        Authentication user = checkPassword(body);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshCookie(user.getName()).toString())
                 .body(accessToken(user));
@@ -111,12 +110,11 @@ public class AuthController {
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ApiError.class)))
     })
-    public ResponseEntity<TokenResponse> register(@Valid @RequestBody RegisterRequest body,
-                                                  HttpServletRequest request) {
+    public ResponseEntity<TokenResponse> register(@Valid @RequestBody RegisterRequest body) {
         Account account = accounts.register(new SignUp(body.username(), body.password(), body.role(), body.name(),
                 body.email(), body.subject(), body.hourlyRate(), body.bio()));
         log.info("sign-up: account {} created as {}", account.username(), account.role());
-        Authentication user = checkPassword(new LoginRequest(account.username(), body.password()), request);
+        Authentication user = checkPassword(new LoginRequest(account.username(), body.password()));
         return ResponseEntity.created(URI.create("/api/v1/account"))
                 .header(HttpHeaders.SET_COOKIE, refreshCookie(user.getName()).toString())
                 .body(accessToken(user));
@@ -160,7 +158,7 @@ public class AuthController {
         return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, gone.toString()).build();
     }
 
-    private Authentication checkPassword(LoginRequest body, HttpServletRequest request) {
+    private Authentication checkPassword(LoginRequest body) {
         try {
             Authentication user = authentication.authenticate(
                     UsernamePasswordAuthenticationToken.unauthenticated(body.username(), body.password()));
@@ -168,7 +166,7 @@ public class AuthController {
             return user;
         } catch (AuthenticationException refused) {
             // the typed name and the correlation id, never the password; the advice still answers 401
-            log.warn("login refused for {} [{}]", forLog(body.username()), CorrelationId.of(request));
+            log.warn("login refused for {} [{}]", forLog(body.username()), CorrelationId.current());
             throw refused;
         }
     }

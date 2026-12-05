@@ -51,26 +51,26 @@ class ActuatorTest {
         }
     }
 
-    // Not in the rules table, so denyAll: 401 without a token, 403 with one. Never the payload.
+    // exposure.include is health,info: every other endpoint does not exist, so it is 404. Never the payload.
     @Nested
     @DisplayName("not exposed")
     class NotExposed {
 
         @ParameterizedTest
-        @ValueSource(strings = {"env", "heapdump", "beans", "shutdown"})
-        void managementEndpointsNeedATokenFirst(String endpoint) throws Exception {
+        @ValueSource(strings = {"env", "heapdump", "beans", "shutdown", "metrics"})
+        void managementEndpointsAre404(String endpoint) throws Exception {
             mvc.perform(get("/actuator/" + endpoint))
-                    .andExpect(status().isUnauthorized())
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code", is("NOT_FOUND")))
                     .andExpect(content().string(not(containsString("spring.datasource"))))
                     .andExpect(content().string(not(containsString("css"))));
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"env", "heapdump", "beans", "shutdown"})
-        void managementEndpointsAreForbiddenEvenForATutor(String endpoint) throws Exception {
+        @ValueSource(strings = {"env", "heapdump", "beans", "shutdown", "metrics"})
+        void managementEndpointsAre404EvenForATutor(String endpoint) throws Exception {
             mvc.perform(get("/actuator/" + endpoint).with(tutor()))
-                    .andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.code", is("FORBIDDEN")))
+                    .andExpect(status().isNotFound())
                     .andExpect(content().string(not(containsString("spring.datasource"))));
         }
     }

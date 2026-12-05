@@ -9,7 +9,7 @@ import java.time.Duration;
 
 // Where the payment provider lives and how long a call may take, bound from app.downstream
 // in the active profile's yaml. The timeout is a Duration ("2s"), never an int times 1000.
-// Nothing calls the network yet: Lab 6 makes the call and enforces the timeout.
+// ClientConfig.downstream turns these two values into the RestClient: both timeouts are this Duration.
 @Validated
 @ConfigurationProperties(prefix = "app.downstream")
 public record DownstreamProperties(@NotNull URI baseUrl, @NotNull Duration timeout) {
