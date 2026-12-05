@@ -1,6 +1,7 @@
 package com.endev.tutoring.service;
 
 import com.endev.tutoring.TutoringApplication;
+import com.endev.tutoring.client.PaymentPort;
 import com.endev.tutoring.exception.LessonNotFoundException;
 import com.endev.tutoring.exception.LessonTransitionException;
 import com.endev.tutoring.model.Lesson;
@@ -16,14 +17,19 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 // The second lock, without HTTP: @PreAuthorize on the service method, against PostgreSQL.
+// The payment provider is a mock that accepts every hold.
 @SpringBootTest(classes = TutoringApplication.class)
 class LessonWorkflowServiceTest {
 
@@ -35,6 +41,9 @@ class LessonWorkflowServiceTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @MockitoBean
+    private PaymentPort payments;
 
     private UUID requested;
 
@@ -57,6 +66,7 @@ class LessonWorkflowServiceTest {
         void aStudentIsDeniedAndTheRowStays() {
             assertThrows(AccessDeniedException.class, () -> workflow.confirm(requested, "aliya"));
             assertEquals("REQUESTED", status(requested));
+            verifyNoInteractions(payments);
         }
 
         @Test
@@ -81,15 +91,17 @@ class LessonWorkflowServiceTest {
     @WithMockUser(username = "dana", roles = "TUTOR")
     class Rules {
 
+        // a retry returns the lesson as it is and never holds the payment a second time
         @Test
-        void confirmingTwiceIsRefusedAndTheRowStaysConfirmed() {
-            workflow.confirm(requested, "dana");
+        void confirmingTwiceReturnsTheLessonAndHoldsOnce() {
+            Lesson first = workflow.confirm(requested, "dana");
+            Lesson again = workflow.confirm(requested, "dana");
 
-            LessonTransitionException refused = assertThrows(LessonTransitionException.class,
-                    () -> workflow.confirm(requested, "dana"));
             assertAll(
-                    () -> assertEquals("Cannot move a lesson from CONFIRMED to CONFIRMED", refused.getMessage()),
+                    () -> assertEquals(LessonStatus.CONFIRMED, again.status()),
+                    () -> assertEquals(first.businessKey(), again.businessKey()),
                     () -> assertEquals("CONFIRMED", status(requested)));
+            verify(payments, times(1)).hold(new LessonId("LES-2026-0700"));
         }
 
         @Test

@@ -1,6 +1,8 @@
 package com.endev.tutoring.controller;
 
 import com.endev.tutoring.TutoringApplication;
+import com.endev.tutoring.client.PaymentPort;
+import com.endev.tutoring.model.LessonId;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
@@ -21,14 +24,16 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// The marker's path with nothing mocked: dev users, BCrypt, real signed tokens, the chain,
-// @PreAuthorize, the rules and PostgreSQL.
+// The marker's path: dev users, BCrypt, real signed tokens, the chain, @PreAuthorize, the rules and
+// PostgreSQL. Only the payment provider is a mock (PaymentDownstreamTest drives the real HTTP call).
 @SpringBootTest(classes = TutoringApplication.class)
 @AutoConfigureMockMvc
 @ExtendWith(OutputCaptureExtension.class)
@@ -42,6 +47,9 @@ class AuthFlowTest {
 
     @Autowired
     private ObjectMapper json;
+
+    @MockitoBean
+    private PaymentPort payments;
 
     @BeforeEach
     void cleanRows() {
@@ -89,10 +97,12 @@ class AuthFlowTest {
                 .andExpect(jsonPath("$.status", is("CONFIRMED")));
         assertEquals("CONFIRMED", storedStatus(lesson));
 
+        // a retry of the same confirm: the lesson as it is, and no second payment hold
         mvc.perform(post("/api/v1/lessons/{id}/confirm", lesson).header("Authorization", tutor))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code", is("INVALID_TRANSITION")));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("CONFIRMED")));
         assertEquals("CONFIRMED", storedStatus(lesson));
+        verify(payments, times(1)).hold(new LessonId("LES-2026-0900"));
 
         // logging out is the client dropping its token; the next call has none
         mvc.perform(get("/api/v1/lessons/{id}", lesson))

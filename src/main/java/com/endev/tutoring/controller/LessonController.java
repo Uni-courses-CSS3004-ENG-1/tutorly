@@ -94,7 +94,8 @@ public class LessonController {
     @PostMapping("/{id}/confirm")
     @Operation(summary = "Confirm a requested lesson (TUTOR only)")
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Lesson confirmed; status is CONFIRMED",
+            @ApiResponse(responseCode = "200",
+                    description = "Lesson confirmed and payment held; status is CONFIRMED. A repeat returns it unchanged",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = LessonResponse.class))),
             @ApiResponse(responseCode = "400", description = "Identifier is not a UUID",
@@ -110,6 +111,14 @@ public class LessonController {
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ApiError.class))),
             @ApiResponse(responseCode = "409", description = "The lesson rules refuse the move",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "422",
+                    description = "DOWNSTREAM_REJECTED: the payment provider refused the hold (4xx); still REQUESTED",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))),
+            @ApiResponse(responseCode = "503",
+                    description = "DOWNSTREAM: the payment provider timed out or answered 429/5xx; still REQUESTED",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ApiError.class)))
     })

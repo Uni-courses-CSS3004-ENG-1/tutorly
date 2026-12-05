@@ -1,28 +1,20 @@
 package com.endev.tutoring.exception;
 
-import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.MDC;
 
-import java.util.UUID;
-
-// One way to read X-Correlation-Id for every error body: the advice and the security filters
-// both use it. A caller's value is echoed; a missing or blank one becomes a new UUID.
-// The id is kept on the request, so a log line and the error body of one call show the same id.
+// The one reader of the request's correlation id. CorrelationFilter chose it before Spring Security
+// and put it in MDC; the advice, the 401/403 handler, the outbound call and the log pattern all read it.
+// Nothing here mints an id: "missing" would mean the filter did not run.
 public final class CorrelationId {
 
     public static final String HEADER = "X-Correlation-Id";
-
-    private static final String ATTRIBUTE = CorrelationId.class.getName();
+    public static final String MDC_KEY = "correlationId";
 
     private CorrelationId() {
     }
 
-    public static String of(HttpServletRequest request) {
-        if (request.getAttribute(ATTRIBUTE) instanceof String known) {
-            return known;
-        }
-        String value = request.getHeader(HEADER);
-        String id = value == null || value.isBlank() ? UUID.randomUUID().toString() : value;
-        request.setAttribute(ATTRIBUTE, id);
-        return id;
+    public static String current() {
+        String id = MDC.get(MDC_KEY);
+        return id == null || id.isBlank() ? "missing" : id;
     }
 }

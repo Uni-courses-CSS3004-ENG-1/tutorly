@@ -1,6 +1,8 @@
 package com.endev.tutoring.exception;
 
 import com.endev.tutoring.dto.ApiError;
+import com.endev.tutoring.model.DownstreamRejected;
+import com.endev.tutoring.model.DownstreamUnavailable;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -74,6 +76,20 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.CONFLICT, "INVALID_TRANSITION", exception.getMessage(), request);
     }
 
+    // The payment hold is required before CONFIRMED. It timed out or they answered 429/5xx:
+    // the lesson did not move, and the caller may try again later.
+    @ExceptionHandler(DownstreamUnavailable.class)
+    ResponseEntity<ApiError> downstreamUnavailable(HttpServletRequest request) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "DOWNSTREAM", "downstream unavailable", request);
+    }
+
+    // They refused what we sent (4xx): the lesson did not move, and the same request will fail again.
+    @ExceptionHandler(DownstreamRejected.class)
+    ResponseEntity<ApiError> downstreamRejected(HttpServletRequest request) {
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, "DOWNSTREAM_REJECTED", "downstream rejected the request",
+                request);
+    }
+
     // a tutor sign-up without a subject or a price
     @ExceptionHandler(InvalidSignUpException.class)
     ResponseEntity<ApiError> badSignUp(InvalidSignUpException exception, HttpServletRequest request) {
@@ -133,8 +149,9 @@ public class GlobalExceptionHandler {
         return response(status, new ApiError(code, message, correlationId(request)));
     }
 
+    // read, never minted: CorrelationFilter already chose this request's id
     private String correlationId(HttpServletRequest request) {
-        return CorrelationId.of(request);
+        return CorrelationId.current();
     }
 
     private ResponseEntity<ApiError> response(HttpStatus status, ApiError body) {

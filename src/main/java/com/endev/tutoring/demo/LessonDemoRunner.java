@@ -8,7 +8,8 @@ import com.endev.tutoring.dto.VendorLessonPayload;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
-// Runs when the app starts and shows which moves are allowed
+// Runs when the app starts and shows which moves the rules allow. It asks the rules only and
+// moves no money: a boot must not depend on the payment provider being up.
 @Component
 public class LessonDemoRunner implements CommandLineRunner {
 
@@ -35,7 +36,7 @@ public class LessonDemoRunner implements CommandLineRunner {
 
     private LessonStatus tryMove(LessonId id, LessonStatus from, LessonStatus to) {
         try {
-            lessonService.move(id, from, to);
+            lessonService.move(from, to);
             System.out.println("  " + from + " -> " + to + ": allowed");
             return to;
         } catch (IllegalStateException e) {

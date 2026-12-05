@@ -21,6 +21,8 @@ springdoc:
   override-with-generic-response: false
 
 server:
+  # a fallback is right for a port (never for a password); unset PORT keeps 8080
+  port: ${PORT:8080}
   error:
     include-stacktrace: never
     include-message: never
@@ -49,3 +51,9 @@ info:
   app:
     name: Tutoring marketplace
     description: Match students with tutors, schedule lessons and take a commission per lesson
+
+logging:
+  pattern:
+    # %X reads MDC: every line written during a request carries the id CorrelationFilter chose.
+    # A line outside a request prints "correlationId=".
+    level: "%5p correlationId=%X{correlationId:-}"

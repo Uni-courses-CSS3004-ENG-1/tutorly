@@ -2,7 +2,8 @@ package com.endev.tutoring.client;
 
 import com.endev.tutoring.model.LessonId;
 
-// The payment provider, seen from the service. LoggingPaymentClient is its adapter.
+// The payment provider, seen from the service. HttpPaymentClient is its adapter.
+// hold may throw DownstreamUnavailable or DownstreamRejected; nothing else leaves it.
 public interface PaymentPort {
 
     // the tutor accepted: take the student's payment and hold it

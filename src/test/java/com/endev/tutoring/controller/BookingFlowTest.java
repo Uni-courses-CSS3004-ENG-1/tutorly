@@ -1,6 +1,7 @@
 package com.endev.tutoring.controller;
 
 import com.endev.tutoring.TutoringApplication;
+import com.endev.tutoring.client.PaymentPort;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -30,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 // A student books dana, dana confirms and completes, and nobody else may touch the lesson.
 // Real dev accounts, real tokens, the chain, @PreAuthorize, the rules and PostgreSQL.
+// The payment provider is a mock that accepts every hold.
 @SpringBootTest(classes = TutoringApplication.class)
 @AutoConfigureMockMvc
 class BookingFlowTest {
@@ -46,6 +49,9 @@ class BookingFlowTest {
 
     @Autowired
     private ObjectMapper json;
+
+    @MockitoBean
+    private PaymentPort payments;
 
     private String aliya;
     private String dana;

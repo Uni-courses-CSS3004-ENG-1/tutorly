@@ -16,7 +16,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 // 401 and 403 are decided in the filters, before any controller, so the advice never sees them.
-// This writes the same three-field ApiError the advice writes, instead of Spring's empty body.
+// This writes the same three-field ApiError the advice writes, with the id CorrelationFilter chose.
 public class SecurityErrors implements AuthenticationEntryPoint, AccessDeniedHandler {
 
     public static final String UNAUTHENTICATED = "UNAUTHENTICATED";
@@ -36,7 +36,7 @@ public class SecurityErrors implements AuthenticationEntryPoint, AccessDeniedHan
                          AuthenticationException exception) throws IOException {
         response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
         write(response, HttpServletResponse.SC_UNAUTHORIZED,
-                new ApiError(UNAUTHENTICATED, NO_TOKEN, CorrelationId.of(request)));
+                new ApiError(UNAUTHENTICATED, NO_TOKEN, CorrelationId.current()));
     }
 
     // a valid token whose role the rules do not allow
@@ -44,7 +44,7 @@ public class SecurityErrors implements AuthenticationEntryPoint, AccessDeniedHan
     public void handle(HttpServletRequest request, HttpServletResponse response,
                        AccessDeniedException exception) throws IOException {
         write(response, HttpServletResponse.SC_FORBIDDEN,
-                new ApiError(FORBIDDEN, WRONG_ROLE, CorrelationId.of(request)));
+                new ApiError(FORBIDDEN, WRONG_ROLE, CorrelationId.current()));
     }
 
     private void write(HttpServletResponse response, int status, ApiError body) throws IOException {
