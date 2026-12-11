@@ -1,0 +1,13 @@
+# The public site. Caddy gets a free Let's Encrypt certificate for this name and forwards
+# every request to the app. sslip.io answers 83-141-102-109.sslip.io with 83.141.102.109,
+# so the server has an HTTPS name without buying a domain. HTTPS matters: the refresh
+# cookie is Secure, and a browser only sends it back over HTTPS.
+83-141-102-109.sslip.io {
+	reverse_proxy app:8080
+}
+
+# The payment provider stub, reachable only inside the compose network (9090 is not published).
+# It accepts every hold with 201, so confirm works on the demo server.
+:9090 {
+	respond /payments/holds 201
+}

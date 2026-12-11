@@ -615,7 +615,7 @@ We ship two signals: **logs** (with `correlationId=`) and **metrics**. The metri
 the `RestClient` is built from Boot's `RestClient.Builder`, so Micrometer times every call.
 `GET /actuator/metrics` stays **404**; `exposure.include` is `health,info`.
 
-## Docker and CI
+## Docker, CI and CD
 
 The image is a JRE and one jar (`Dockerfile`, two stages), runs as user `app` (uid 10001), and holds
 no password: every secret is a `-e` at `docker run`. PostgreSQL runs on the host, not in the image.
@@ -642,9 +642,52 @@ GET http://localhost:8080/actuator/heapdump -> 404
 `localhost` inside the container is the container, so the database URL uses `host.docker.internal`.
 
 `.github/workflows/ci.yml` runs `mvn -B -ntp verify` on every push and pull request against a
-PostgreSQL 16 service, on the dev profile. There is no deploy job and no public URL.
+PostgreSQL 16 service, on the dev profile.
 
 Green verify run: https://github.com/Uni-courses-CSS3004-ENG-1/tutorly/actions/runs/47496094958
+
+### CD: every green push to main goes live
+
+Live: **https://83-141-102-109.sslip.io** (health: `/actuator/health`).
+
+The `deploy` job in the same workflow runs only on a push to `main` (a merged pull request) and only
+after `verify` passed:
+
+1. builds the `Dockerfile` and pushes `ghcr.io/uni-courses-css3004-eng-1/tutorly:<commit sha>` (and `:latest`)
+   to GitHub's container registry;
+2. copies `deploy/compose.yaml` and `deploy/Caddyfile` to `/opt/tutorly` on the VPS over SSH;
+3. runs `docker compose pull app` and `docker compose up -d` with `TAG=<commit sha>`;
+4. turns green only when `GET /actuator/health` answers `UP` over HTTPS within 3 minutes.
+
+The server is a 1 vCPU / 1 GB Ubuntu 24.04 VPS (Hoster.kz, Astana). `deploy/compose.yaml` runs three
+containers:
+
+| Container | Role |
+|---|---|
+| `postgres` | PostgreSQL 16, data in the `pgdata` volume. No published port. |
+| `app` | The image of the deployed commit, `prod` profile, heap capped at 320 MB. |
+| `caddy` | Ports 80 and 443. Gets a Let's Encrypt certificate and forwards to `app:8080`. Also the payment provider stub on internal port 9090: `POST /payments/holds` -> 201. |
+
+HTTPS is required, not decoration: the refresh cookie is `Secure`, so a browser only sends it back
+over HTTPS. sslip.io resolves `83-141-102-109.sslip.io` to `83.141.102.109`, which gives the server
+a certificate without buying a domain.
+
+| Secret | Where | What |
+|---|---|---|
+| `DB_PASSWORD`, `JWT_SECRET` | `/opt/tutorly/.env` on the server only, mode 600 | Random, made once by `setup-server.sh`; never in git or GitHub |
+| `DEPLOY_SSH_KEY` | GitHub secret | Private key of the `deploy` user (docker group, no password, no sudo) |
+| `DEPLOY_KNOWN_HOSTS` | GitHub secret | The server's host key, so the job refuses an impostor server |
+| `GITHUB_TOKEN` | Given to every run by GitHub | Pushes the image; the server logs in with it only for the pull, then logs out |
+
+`deploy/setup-server.sh` prepared the server once: 2 GB swap, Docker, firewall (22, 80, 443 only),
+the `deploy` user, the `.env` secrets and key-only SSH (password login is off).
+
+Roll back to an earlier commit on the server:
+
+```text
+ssh deploy@83.141.102.109
+cd /opt/tutorly && TAG=<earlier commit sha> docker compose up -d app
+```
 
 ## Run it
 

@@ -1,0 +1,55 @@
+# The production stack on the VPS, in /opt/tutorly. The deploy job copies this file and the
+# Caddyfile there, then runs `docker compose up -d`. DB_PASSWORD and JWT_SECRET come from
+# /opt/tutorly/.env, which setup-server.sh made on the server: no secret is in git.
+name: tutorly
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tutorly
+      POSTGRES_USER: tutorly
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?missing in .env}
+    # small buffers: the whole server has 1 GB
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tutorly -d tutorly"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  app:
+    # TAG is the commit the deploy job built; a manual `docker compose up -d` falls back to latest
+    image: ghcr.io/uni-courses-css3004-eng-1/tutorly:${TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      CSS_DB_URL: jdbc:postgresql://postgres:5432/tutorly
+      CSS_DB_USER: tutorly
+      CSS_DB_PASSWORD: ${DB_PASSWORD:?missing in .env}
+      CSS_JWT_SECRET: ${JWT_SECRET:?missing in .env}
+      # the payment stub in the Caddyfile
+      CSS_DOWNSTREAM_URL: http://caddy:9090
+      # heap capped at 320 MB: the server has 1 GB for everything
+      JAVA_TOOL_OPTIONS: -Xmx320m
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # the Let's Encrypt certificate survives a restart
+      - caddy_data:/data
+
+volumes:
+  pgdata:
+  caddy_data:
