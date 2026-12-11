@@ -1,5 +1,6 @@
-# Every push and pull request: mvn verify against PostgreSQL 16, on the dev profile.
-# css/css exists only on this throwaway runner. There is no deploy job.
+# CI: every push and pull request runs mvn verify against PostgreSQL 16, on the dev profile.
+# css/css exists only on this throwaway runner.
+# CD: a push to main that passed verify is built into an image and started on the VPS.
 name: ci
 on: [push, pull_request]
 permissions:
@@ -30,3 +31,58 @@ jobs:
           java-version: "21"
           cache: maven
       - run: mvn -B -ntp verify
+
+  deploy:
+    # only main, only a push (a merged pull request), only after verify is green
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # two merges in a row deploy one after the other, never at the same time
+    concurrency: production
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/uni-courses-css3004-eng-1/tutorly
+      SERVER: deploy@83.141.102.109
+      SITE: https://83-141-102-109.sslip.io
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # one image per commit: the tag is the commit sha, latest points at the newest
+      - name: Build and push the image
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"
+
+      # the private key of the deploy user, and the server's own key so ssh knows it is talking to our server
+      - name: Set up SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # copy the stack, pull this commit's image, restart only what changed
+      - name: Deploy to the VPS
+        run: |
+          scp deploy/compose.yaml deploy/Caddyfile "$SERVER:/opt/tutorly/"
+          echo "$GH_TOKEN" | ssh "$SERVER" "docker login ghcr.io -u $GITHUB_ACTOR --password-stdin"
+          ssh "$SERVER" "cd /opt/tutorly && export TAG=$GITHUB_SHA && docker compose pull app && docker compose up -d && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile"
+          ssh "$SERVER" "docker logout ghcr.io && docker image prune -f"
+
+      # green only when the new version answers UP over HTTPS (Java needs up to a minute to start)
+      - name: Health check
+        run: |
+          for i in $(seq 1 36); do
+            if curl -fsS "$SITE/actuator/health"; then exit 0; fi
+            sleep 5
+          done
+          echo "the app did not report UP within 3 minutes"
+          exit 1

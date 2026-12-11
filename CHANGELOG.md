@@ -1,5 +1,10 @@
 # Changelog
 
+## CD
+- Deploy job: a green push to main builds the image, pushes it to ghcr.io and starts it on the VPS
+- VPS stack: PostgreSQL, the app and Caddy (HTTPS via Let's Encrypt, payment stub) in deploy/compose.yaml
+- Health check over HTTPS decides whether the deploy is green
+
 ## Rating 2
 - REST: POST, GET, 201, 400, 404, 409 on lessons, tutors and students; booking and "my lessons"
 - Security: login, two roles (STUDENT, TUTOR), 401, 403; confirm is TUTOR only
