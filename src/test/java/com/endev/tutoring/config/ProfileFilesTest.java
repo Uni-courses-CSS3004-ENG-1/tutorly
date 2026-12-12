@@ -113,7 +113,7 @@ class ProfileFilesTest {
                     () -> assertEquals("${CSS_DB_URL}", text(prod, "spring.datasource.url")),
                     () -> assertEquals("${CSS_DB_USER}", text(prod, "spring.datasource.username")),
                     () -> assertEquals("${CSS_DB_PASSWORD}", text(prod, "spring.datasource.password")),
-                    () -> assertEquals("${CSS_DOWNSTREAM_URL}", text(prod, "app.downstream.base-url")),
+                    () -> assertEquals("${CSS_PAYMENT_URL}", text(prod, "app.downstream.base-url")),
                     () -> assertEquals("${CSS_JWT_SECRET}", text(prod, "app.jwt.secret")));
         }
     }

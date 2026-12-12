@@ -9,6 +9,7 @@ spring:
 app:
   jwt:
     secret: ${CSS_JWT_SECRET}
+  # the payment provider: named after what it is, not "downstream"
   downstream:
-    base-url: ${CSS_DOWNSTREAM_URL}
-    timeout: ${CSS_DOWNSTREAM_TIMEOUT:2s}
+    base-url: ${CSS_PAYMENT_URL}
+    timeout: ${CSS_PAYMENT_TIMEOUT:2s}

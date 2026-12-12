@@ -509,7 +509,7 @@ Nothing that varies between a laptop and a server is a Java string. `src/main/ja
 |---|---|
 | `application.yaml` | What every run shares: `ddl-auto: validate`, `open-in-view: false`, Flyway, the error leak settings, actuator exposure, and `spring.profiles.default: dev`. No URL and no password. |
 | `application-dev.yaml` | The laptop: PostgreSQL `localhost:5432/css`, user and password `css` (the classroom default), payment provider at `http://localhost:9090` with a `2s` timeout. |
-| `application-prod.yaml` | Reads `CSS_DB_URL`, `CSS_DB_USER`, `CSS_DB_PASSWORD`, `CSS_DOWNSTREAM_URL` and `CSS_JWT_SECRET` from the environment. No default secret. |
+| `application-prod.yaml` | Reads `CSS_DB_URL`, `CSS_DB_USER`, `CSS_DB_PASSWORD`, `CSS_PAYMENT_URL` and `CSS_JWT_SECRET` from the environment. No default secret. |
 
 A boot with no flag uses `dev`. Production sets `SPRING_PROFILES_ACTIVE=prod` and the variables;
 the committed files never set an active profile.
@@ -629,7 +629,7 @@ docker run --rm -p 8080:8080 \
   -e CSS_DB_USER=css \
   -e CSS_DB_PASSWORD=css \
   -e CSS_JWT_SECRET=<32+ characters> \
-  -e CSS_DOWNSTREAM_URL=http://host.docker.internal:9090 \
+  -e CSS_PAYMENT_URL=http://host.docker.internal:9090 \
   tutoring-marketplace:local
 ```
 
@@ -754,7 +754,7 @@ Production uses the `prod` profile and reads everything that varies from the env
 ```text
 SPRING_PROFILES_ACTIVE=prod \
 CSS_DB_URL=jdbc:postgresql://<host>:5432/<db> CSS_DB_USER=<user> CSS_DB_PASSWORD=<password> \
-CSS_DOWNSTREAM_URL=https://<payment-provider> CSS_JWT_SECRET=<32+ random characters> \
+CSS_PAYMENT_URL=https://<payment-provider> CSS_JWT_SECRET=<32+ random characters> \
 java -jar target/tutoring-marketplace-1.0-SNAPSHOT.jar
 ```
 
