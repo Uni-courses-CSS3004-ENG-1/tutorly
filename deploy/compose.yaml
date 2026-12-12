@@ -35,7 +35,7 @@ services:
       CSS_DB_PASSWORD: ${DB_PASSWORD:?missing in .env}
       CSS_JWT_SECRET: ${JWT_SECRET:?missing in .env}
       # the payment stub in the Caddyfile
-      CSS_DOWNSTREAM_URL: http://caddy:9090
+      CSS_PAYMENT_URL: http://caddy:9090
       # heap capped at 320 MB: the server has 1 GB for everything
       JAVA_TOOL_OPTIONS: -Xmx320m
 

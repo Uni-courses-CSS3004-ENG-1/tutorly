@@ -6,8 +6,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -113,8 +115,28 @@ class ProfileFilesTest {
                     () -> assertEquals("${CSS_DB_URL}", text(prod, "spring.datasource.url")),
                     () -> assertEquals("${CSS_DB_USER}", text(prod, "spring.datasource.username")),
                     () -> assertEquals("${CSS_DB_PASSWORD}", text(prod, "spring.datasource.password")),
-                    () -> assertEquals("${CSS_DOWNSTREAM_URL}", text(prod, "app.downstream.base-url")),
+                    () -> assertEquals("${CSS_PAYMENT_URL}", text(prod, "app.downstream.base-url")),
                     () -> assertEquals("${CSS_JWT_SECRET}", text(prod, "app.jwt.secret")));
+        }
+
+        // ${NAME} with no ":default" after the name
+        private static final Pattern NO_DEFAULT = Pattern.compile("\\$\\{([A-Z0-9_]+)}");
+
+        // The VPS starts this profile with the variables deploy/compose.yaml gives the app container.
+        // Every ${NAME} without a default must be one of them, or the jar stops at boot (PR #47).
+        @Test
+        void everyVariableItNeedsIsSetOnTheServer() throws IOException {
+            String prod = new ClassPathResource("application-prod.yaml").getContentAsString(StandardCharsets.UTF_8);
+            PropertySource<?> server = new YamlPropertySourceLoader()
+                    .load("compose", new FileSystemResource("deploy/compose.yaml")).get(0);
+            List<String> needed = NO_DEFAULT.matcher(prod).results().map(match -> match.group(1)).toList();
+            List<String> missing = needed.stream()
+                    .filter(name -> !server.containsProperty("services.app.environment." + name))
+                    .toList();
+            assertAll(
+                    () -> assertTrue(needed.contains("CSS_DB_URL"), "the scan found no variable"),
+                    () -> assertTrue(missing.isEmpty(),
+                            "application-prod.yaml needs, deploy/compose.yaml does not set: " + missing));
         }
     }
 

@@ -509,7 +509,7 @@ Nothing that varies between a laptop and a server is a Java string. `src/main/ja
 |---|---|
 | `application.yaml` | What every run shares: `ddl-auto: validate`, `open-in-view: false`, Flyway, the error leak settings, actuator exposure, and `spring.profiles.default: dev`. No URL and no password. |
 | `application-dev.yaml` | The laptop: PostgreSQL `localhost:5432/css`, user and password `css` (the classroom default), payment provider at `http://localhost:9090` with a `2s` timeout. |
-| `application-prod.yaml` | Reads `CSS_DB_URL`, `CSS_DB_USER`, `CSS_DB_PASSWORD`, `CSS_DOWNSTREAM_URL` and `CSS_JWT_SECRET` from the environment. No default secret. |
+| `application-prod.yaml` | Reads `CSS_DB_URL`, `CSS_DB_USER`, `CSS_DB_PASSWORD`, `CSS_PAYMENT_URL` and `CSS_JWT_SECRET` from the environment. No default secret. |
 
 A boot with no flag uses `dev`. Production sets `SPRING_PROFILES_ACTIVE=prod` and the variables;
 the committed files never set an active profile.
@@ -555,7 +555,7 @@ datasource URL.
 | `LessonApiTest` | `@SpringBootTest` + MockMvc on PostgreSQL | A second POST of the same business key is 409, the row count stays 1, and `Location` returns the first row. |
 | `OpenApiContractTest` | `@SpringBootTest` + MockMvc | `/v3/api-docs` lists 201, 400, 409 on create and 200, 404 on get, the required fields, and no entity schema. |
 | `DownstreamPropertiesTest` | `ApplicationContextRunner` | `app.downstream` binds a URI and a `Duration`; a missing value stops the start-up. |
-| `ProfileFilesTest` | Unit, reads the yaml text | The shared file holds no URL or password and defaults to `dev`; dev is localhost; prod is only env placeholders; the error leak and actuator exposure settings; no URL literal in `src/main/java`. |
+| `ProfileFilesTest` | Unit, reads the yaml text | The shared file holds no URL or password and defaults to `dev`; dev is localhost; prod is only env placeholders, and `deploy/compose.yaml` sets every one without a default; the error leak and actuator exposure settings; no URL literal in `src/main/java`. |
 | `DevProfileTest` | `@SpringBootTest` on `dev` | The bound values after a real boot: `http://localhost:9090`, 2 seconds, the localhost `css` database, and the port is the `HttpPaymentClient`. No socket is opened. |
 | `HttpPaymentClientTest` | Unit, real socket, no Spring | JDK `HttpServer` on `127.0.0.1`: a 1-second sleep against a 200ms client is `DownstreamUnavailable`; a fast 503 is unavailable after exactly 1 call; 400 is rejected after 1 call; connection refused is unavailable; the outbound POST carries `X-Correlation-Id`; 429/5xx vs other 4xx mapping. |
 | `CorrelationFilterTest` | `@WebMvcTest` + `SecurityConfig` + `CorrelationFilter` | A clean header is echoed; no header, 65 characters or a space become one UUID that is the same in the header and the body; 401 and 403 bodies carry the filter's id; the `/error` dispatch keeps it. |
@@ -629,7 +629,7 @@ docker run --rm -p 8080:8080 \
   -e CSS_DB_USER=css \
   -e CSS_DB_PASSWORD=css \
   -e CSS_JWT_SECRET=<32+ characters> \
-  -e CSS_DOWNSTREAM_URL=http://host.docker.internal:9090 \
+  -e CSS_PAYMENT_URL=http://host.docker.internal:9090 \
   tutoring-marketplace:local
 ```
 
@@ -754,7 +754,7 @@ Production uses the `prod` profile and reads everything that varies from the env
 ```text
 SPRING_PROFILES_ACTIVE=prod \
 CSS_DB_URL=jdbc:postgresql://<host>:5432/<db> CSS_DB_USER=<user> CSS_DB_PASSWORD=<password> \
-CSS_DOWNSTREAM_URL=https://<payment-provider> CSS_JWT_SECRET=<32+ random characters> \
+CSS_PAYMENT_URL=https://<payment-provider> CSS_JWT_SECRET=<32+ random characters> \
 java -jar target/tutoring-marketplace-1.0-SNAPSHOT.jar
 ```
 
