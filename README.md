@@ -775,3 +775,5 @@ docker compose exec -T postgres psql -U css -d postgres -c 'DROP DATABASE IF EXI
 Then run `mvn spring-boot:run` again. `baseline-on-migrate: false` is intentional and is not the
 fix: setting it to true would mark V1 as done without running V1, leaving an empty database without
 the lesson table.
+
+CI test by Codex
