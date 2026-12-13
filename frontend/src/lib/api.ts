@@ -120,10 +120,21 @@ export async function logout() {
 
 // Reload the profile, e.g. after something changed on the server.
 export async function reloadAccount() {
-  const account = await call<Account>('GET', '/api/v1/account');
+  const account = await loadAccount();
   if (account.status === 200 && session.status === 'signedIn') {
     setSession({ ...session, account: account.data as Account });
   }
+}
+
+// The profile lives in catalog-service, which makes it from the sign-up event a moment after the
+// account exists. Right after sign-up it can still be on its way (404), so ask again for a few seconds.
+async function loadAccount() {
+  let account = await call<Account>('GET', '/api/v1/account');
+  for (let attempt = 1; attempt < 15 && account.status === 404; attempt++) {
+    await new Promise((resolve) => window.setTimeout(resolve, 200 * Math.min(attempt, 5)));
+    account = await call<Account>('GET', '/api/v1/account');
+  }
+  return account;
 }
 
 // before a new login: an old token must never travel with the next person's password
@@ -139,7 +150,7 @@ async function startSession(tokenRes: ApiResult<TokenResponse>): Promise<ApiResu
     dropToken(null);
     return who;
   }
-  const account = await call<Account>('GET', '/api/v1/account');
+  const account = await loadAccount();
   setSession({
     status: 'signedIn',
     me: who.data as Me,

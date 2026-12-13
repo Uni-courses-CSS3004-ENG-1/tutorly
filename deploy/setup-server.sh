@@ -4,8 +4,8 @@
 # Running it twice is safe: every step checks before it changes anything.
 set -eu
 
-# 1. Swap. Java + PostgreSQL + Caddy just fit in 1 GB; 2 GB of swap stops the kernel
-#    from killing the app when memory peaks during startup.
+# 1. Swap. Six small JVMs, Kafka, three PostgreSQL servers and Caddy need about 1.8 GB; 2 GB of swap
+#    on top of the 1 GB of RAM holds them, and stops the kernel from killing a service at startup.
 if [ ! -f /swapfile ]; then
   fallocate -l 2G /swapfile
   chmod 600 /swapfile
@@ -20,7 +20,7 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose-v2 uf
 systemctl enable --now docker
 
 # 3. Firewall: SSH, HTTP (Let's Encrypt checks the certificate over it) and HTTPS.
-#    PostgreSQL and the payment stub publish no port, so nothing else needs opening.
+#    PostgreSQL, Kafka, the services and the payment stub publish no port, so nothing else needs opening.
 ufw allow 22/tcp
 ufw allow 80/tcp
 ufw allow 443/tcp
@@ -32,12 +32,14 @@ usermod -aG docker deploy
 mkdir -p /opt/tutorly
 chown deploy:deploy /opt/tutorly
 
-# 5. The two secrets of the stack. They are made here and never leave the server.
-if [ ! -f /opt/tutorly/.env ]; then
-  printf 'DB_PASSWORD=%s\nJWT_SECRET=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" > /opt/tutorly/.env
-  chown deploy:deploy /opt/tutorly/.env
-  chmod 600 /opt/tutorly/.env
-fi
+# 5. The secrets of the stack: one password per database and the JWT key. They are made here and
+#    never leave the server. A key that is already in .env is kept, so this also upgrades an old .env.
+touch /opt/tutorly/.env
+for key in AUTH_DB_PASSWORD CATALOG_DB_PASSWORD BOOKING_DB_PASSWORD JWT_SECRET; do
+  grep -q "^$key=" /opt/tutorly/.env || printf '%s=%s\n' "$key" "$(openssl rand -hex 32)" >> /opt/tutorly/.env
+done
+chown deploy:deploy /opt/tutorly/.env
+chmod 600 /opt/tutorly/.env
 
 # 6. SSH accepts keys only: a leaked password no longer opens the server.
 printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' \

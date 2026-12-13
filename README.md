@@ -1,9 +1,126 @@
 # Tutoring marketplace
 
-This project is a small tutoring marketplace. A vendor sends a lesson, the application applies
-lesson rules, records the lesson in PostgreSQL, and coordinates payment with a port. Other teams
-reach it through a versioned REST API under `/api/v1`. The code uses Java 21, Spring Boot 3.5,
-Hibernate/JPA, Flyway, springdoc-openapi, Spring Boot Actuator, and PostgreSQL 16.
+This project is a small tutoring marketplace. Students sign up, find a tutor and book a lesson; the
+tutor confirms (the payment is held) and completes it. Other teams reach it through a versioned REST
+API under `/api/v1`. It is built as microservices: three Spring Boot services, each with its own
+PostgreSQL database, talking through Kafka, behind a Caddy gateway that load-balances them.
+The code uses Java 21, Spring Boot 3.5, Hibernate/JPA, Flyway, Spring Kafka, springdoc-openapi,
+Spring Boot Actuator, PostgreSQL 16, Apache Kafka 3.9 (KRaft) and Caddy 2.
+
+## Microservices
+
+Tutorly is three Spring Boot services behind one gateway. Each service owns its own data in its own
+PostgreSQL database, and the services share data only through Kafka events.
+
+```text
+                       browser / Postman
+                              |
+                  gateway (Caddy, HTTPS, :443)
+        routes by path, load-balances, serves the React page
+          |                   |                    |
+   /api/v1/auth/*      /api/v1/tutors       /api/v1/lessons/*
+   /api/me             /api/v1/students
+                       /api/v1/account
+          |                   |                    |
+   auth-service x2     catalog-service x2   booking-service x2 ---> payment provider
+          |                   |                    |
+       auth-db            catalog-db           booking-db
+          \                   |                    /
+           \------------  Kafka (KRaft)  ---------/
+```
+
+| Service | Owns | Database | Writes to Kafka | Reads from Kafka |
+|---|---|---|---|---|
+| `auth-service` | accounts, passwords (BCrypt), login, refresh cookie, JWT signing | `auth-db`: `app_user`, `outbox` | `accounts.registered` | none |
+| `catalog-service` | tutors, students, the public catalogue, "my profile" | `catalog-db`: `tutor`, `student`, `taught_lesson`, `outbox` | `catalog.profiles` | `accounts.registered`, `lessons.completed` |
+| `booking-service` | lessons, booking, confirm/complete/cancel, payment hold | `booking-db`: `lesson`, `tutor_copy`, `student_copy`, `outbox` | `lessons.completed` | `catalog.profiles` |
+| `gateway` | routing, load balancing, HTTPS, the page | none | none | none |
+
+### One user story across the services
+
+1. **Sign-up.** `POST /api/v1/auth/register` reaches auth-service. One transaction saves the account
+   with a new profile id and writes an `accounts.registered` event into auth-db's `outbox` table.
+   The answer is a token whose `pid` claim is that profile id.
+2. **Profile.** catalog-service reads the event and creates the tutor or student row with the same id.
+   It writes a `catalog.profiles` event in the same transaction.
+3. **Copy.** booking-service reads `catalog.profiles` and keeps a small copy of the profile
+   (`tutor_copy`: name and price, `student_copy`: name). It can now book that tutor without calling
+   catalog-service.
+4. **Booking.** A student books, and the tutor confirms (payment hold) and completes. Who the caller is
+   comes from the token: `sub`, `roles` and `pid`. Completing writes a `lessons.completed` event.
+5. **Catalogue.** catalog-service reads `lessons.completed` and counts the lesson on the tutor's card.
+
+### Why an outbox
+
+A service never sends to Kafka in the middle of its work. It writes the event as a row in its own
+`outbox` table, in the same database transaction as the change (`Outbox` in common). Either both are
+saved or neither is. `OutboxRelay` then sends unsent rows to Kafka a few times a second and marks
+them sent. If Kafka is down, the rows wait and nothing is lost. `FOR UPDATE SKIP LOCKED` lets two copies
+of a service relay at the same time without sending a row twice at once.
+
+Delivery is therefore *at least once*, and every listener is safe to run twice:
+
+| Listener | Same event twice |
+|---|---|
+| catalog: `accounts.registered` | the profile id already exists: nothing is done |
+| catalog: `lessons.completed` | `taught_lesson.lesson_id` is the primary key: `ON CONFLICT DO NOTHING` |
+| booking: `catalog.profiles` | `merge` overwrites the copy with the same values |
+
+A listener that throws is retried 3 times, one second apart. After that the message goes to
+`<topic>.DLT` (dead letters) and the listener moves on (`Topics.kafkaErrors`).
+
+### Topics
+
+| Topic | Key | Partitions | Retention |
+|---|---|---|---|
+| `accounts.registered` | profile id | 3 | compacted: the newest event per key is kept forever |
+| `catalog.profiles` | profile id | 3 | compacted, so a new copy of booking-service can rebuild every profile |
+| `lessons.completed` | lesson id | 3 | compacted |
+| `*.DLT` | as received | 1 | default |
+
+Each service is one consumer group (`group-id` = service name). The two copies of a service share
+the three partitions, so each event is handled by one copy. The broker's auto-create is off: topics
+come only from `Topics.java`, with these settings.
+
+### Database per service
+
+Three PostgreSQL servers (`auth-db`, `catalog-db`, `booking-db`), each with its own user and password.
+There is no foreign key between services and no service opens another service's database. Each
+service runs its own Flyway migrations from its own `src/main/resources/db/migration`.
+
+### Gateway and load balancer
+
+`gateway/Caddyfile`:
+
+| Path | Goes to |
+|---|---|
+| `/api/v1/auth/*`, `/api/me` | auth-service |
+| `/api/v1/tutors[/*]`, `/api/v1/students[/*]`, `/api/v1/account` | catalog-service |
+| `/api/v1/lessons[/*]` | booking-service |
+| `/health/auth`, `/health/catalog`, `/health/booking` | that service's `/actuator/health` |
+| `/docs/auth/swagger-ui.html` (and catalog, booking) | that service's API contract |
+| any other `/api/*` | 404 from the gateway |
+| everything else | the React page in `gateway/site` |
+
+Every service runs as two copies (`replicas: 2`). Docker's DNS answers a service name with every copy's
+address, and Caddy asks again every 5 seconds (`dynamic a`). Requests take turns (`round_robin`).
+A copy that cannot be reached is skipped for 30 seconds, and the request goes to another copy, so
+stopping one copy loses no request. Every answer carries `X-Instance: <service>/<container>`, which
+shows the turns.
+
+### Tokens across services
+
+auth-service is the only one that signs (HS256, `TokenConfig`). All three check every request with the
+same key (`JwtConfig` in common, `CSS_JWT_SECRET`), so catalog and booking need no call to auth-service
+to know who is calling. The `pid` claim is the caller's student or tutor id. `Caller.from(...)` reads
+`sub`, the role and `pid`, never a request body.
+
+### Right after sign-up
+
+The profile is made a moment after the account (Kafka, under a second). If the page asks for
+`GET /api/v1/account` before that, catalog-service answers 404 and the page asks again
+(`loadAccount` in `frontend/src/lib/api.ts`). Booking needs the student's copy too: a student who books
+within that second gets 404 and can retry.
 
 ## Core item
 
@@ -20,38 +137,36 @@ The database id is a surrogate UUID; the business key is the human-facing identi
 The database CHECK constraint and `LessonStatus` use these four uppercase words. Keeping the rule
 in the database matters because another client must not be able to write an unknown status.
 
-## Package structure
+## Module structure
 
-A request flows controller -> service -> repository -> database. Each folder has one job:
+`pom.xml` is the parent of five Maven modules. `mvn verify` builds and tests all of them.
 
 ```text
-com.endev.tutoring/
-  TutoringApplication            starts the app (root package, so Spring scans everything below)
-
-  controller/   LessonController, TutorController, StudentController (@RestController, /api/v1/...)
-  service/      LessonRegistrationService (@Transactional writes and reads), LessonService (rules + payment),
-                TutorService, StudentService
-  repository/   LessonRepository, TutorRepository, StudentRepository (@Repository, EntityManager)
-  entity/       LessonEntity, TutorEntity, StudentEntity (@Entity, one per table)
-  mapper/       LessonMapper, TutorMapper, StudentMapper (entity <-> model)
-  model/        Lesson, LessonId, LessonStatus, Tutor, Student
-  rule/         Rule, TransitionRule, UnpaidCannotComplete, LessonPolicy
-  dto/          Create...Request and ...Response for lesson, tutor and student, ApiError, VendorLessonPayload
-  exception/    DuplicateLessonException, DuplicateEmailException, LessonNotFoundException,
-                TutorNotFoundException, StudentNotFoundException, GlobalExceptionHandler (@RestControllerAdvice)
-  client/       PaymentPort, HttpPaymentClient (RestClient), DownstreamProperties (@ConfigurationProperties)
-  config/       RuleConfig, ClientConfig
-  demo/         LessonDemoRunner (prints the lesson process on start-up)
+common/            a library jar, no main class: errors (ApiException, GlobalExceptionHandler),
+                   correlation id, the token check (ApiSecurity, JwtConfig, Caller), the outbox
+                   (Outbox, OutboxRelay), the Kafka topics and the event records, X-Instance
+auth-service/      AuthServiceApplication: AuthController, MeController, AccountService, TokenService
+catalog-service/   CatalogServiceApplication: TutorController, StudentController, AccountController,
+                   ProfileService, AccountRegisteredListener, LessonCompletedListener
+booking-service/   BookingServiceApplication: LessonController, BookingController, LessonWorkflowService,
+                   the lesson rules, the payment client, ProfileCreatedListener
+gateway/           Caddyfile, Dockerfile, site/ (the built page); its tests read both
+frontend/          the React page; `npm run build` writes gateway/site
+e2e/smoke.sh       the whole stack through the gateway
 ```
 
-`model` and `rule` import no Spring, no `java.sql`, no `jakarta.persistence` and no
-`jakarta.validation`, and the two lesson exceptions are plain unchecked exceptions. Only
-`GlobalExceptionHandler` turns them into HTTP statuses. `LessonEntity` never leaves the
-repository and service layer, so Jackson never sees it.
+Inside each service a request still flows controller -> service -> repository -> database, in the
+same packages as before (`controller/`, `service/`, `repository/`, `entity/`, `model/`, `dto/`, ...).
+`model` and `rule` import no Spring, no `java.sql`, no `jakarta.persistence` and no `jakarta.validation`.
+`LessonEntity` never leaves the repository and service layer, so Jackson never sees it.
 
 ## Storage
 
-The schema is born from the versioned migrations in `src/main/resources/db/migration/`.
+Each service has its own migrations in `<service>/src/main/resources/db/migration/` and runs them on
+its own database: auth-db `V1__create_app_user`, `V2__create_outbox`; catalog-db
+`V1__create_tutor_and_student`, `V2__create_taught_lesson`, `V3__create_outbox`; booking-db
+`V1__create_profile_copies`, `V2__create_lesson`, `V3__create_outbox`. The history below is how the
+lesson table grew in the monolith; the microservices start from its final shape.
 
 `V1__create_lesson.sql` creates the original lesson table:
 
@@ -460,7 +575,7 @@ the same role as the URL rule, a second lock on the same door. The rules in `rul
 ### The page
 
 `http://localhost:8080/` is our own page, served by the same Spring Boot process from
-`src/main/resources/static/`: `index.html`, `app.css` and `app.js`, the only three files rule 2 opens.
+`gateway/site/`: `index.html`, `app.css` and `app.js`, served by Caddy.
 Same origin, so there is no CORS bean. `formLogin` stays off, so Spring's "Please sign in" page never
 appears.
 
@@ -472,7 +587,7 @@ Node. Motion does the animations and lucide-react the icons.
 cd frontend
 npm install
 npm run dev      # http://localhost:5173, API calls forwarded to :8080 (one origin, no CORS)
-npm run build    # writes ../src/main/resources/static/{index.html,app.js,app.css}
+npm run build    # writes ../gateway/site/{index.html,app.js,app.css}
 ```
 
 | Signed out | Student | Tutor |
@@ -508,7 +623,7 @@ Nothing that varies between a laptop and a server is a Java string. `src/main/ja
 | File | Holds |
 |---|---|
 | `application.yaml` | What every run shares: `ddl-auto: validate`, `open-in-view: false`, Flyway, the error leak settings, actuator exposure, and `spring.profiles.default: dev`. No URL and no password. |
-| `application-dev.yaml` | The laptop: PostgreSQL `localhost:5432/css`, user and password `css` (the classroom default), payment provider at `http://localhost:9090` with a `2s` timeout. |
+| `application-dev.yaml` | The laptop, per service: PostgreSQL `localhost:5433/auth`, `5434/catalog` or `5435/booking` (user and password = the name), Kafka `localhost:9094`, port 8081/8082/8083; booking also the payment provider at `http://localhost:9090` with a `2s` timeout. |
 | `application-prod.yaml` | Reads `CSS_DB_URL`, `CSS_DB_USER`, `CSS_DB_PASSWORD`, `CSS_PAYMENT_URL` and `CSS_JWT_SECRET` from the environment. No default secret. |
 
 A boot with no flag uses `dev`. Production sets `SPRING_PROFILES_ACTIVE=prod` and the variables;
@@ -617,56 +732,34 @@ the `RestClient` is built from Boot's `RestClient.Builder`, so Micrometer times 
 
 ## Docker, CI and CD
 
-The image is a JRE and one jar (`Dockerfile`, two stages), runs as user `app` (uid 10001), and holds
-no password: every secret is a `-e` at `docker run`. PostgreSQL runs on the host, not in the image.
+One `Dockerfile` builds any Java service: `--build-arg SERVICE=booking-service`. The image is a JRE and
+one jar, runs as user `app` (uid 10001), holds no password, and has a `HEALTHCHECK` on
+`/actuator/health`. `gateway/Dockerfile` is Caddy with the Caddyfile and the built page.
 
-```text
-docker compose up -d
-docker build -t tutoring-marketplace:local .
-docker run --rm -p 8080:8080 \
-  -e SPRING_PROFILES_ACTIVE=prod \
-  -e CSS_DB_URL=jdbc:postgresql://host.docker.internal:5432/css \
-  -e CSS_DB_USER=css \
-  -e CSS_DB_PASSWORD=css \
-  -e CSS_JWT_SECRET=<32+ characters> \
-  -e CSS_PAYMENT_URL=http://host.docker.internal:9090 \
-  tutoring-marketplace:local
-```
+`.github/workflows/ci.yml`, on every push and pull request:
 
-```text
-GET http://localhost:8080/actuator/health   -> 200 {"status":"UP"}
-GET http://localhost:8080/actuator/env      -> 404
-GET http://localhost:8080/actuator/heapdump -> 404
-```
-
-`localhost` inside the container is the container, so the database URL uses `host.docker.internal`.
-
-`.github/workflows/ci.yml` runs `mvn -B -ntp verify` on every push and pull request against a
-PostgreSQL 16 service, on the dev profile.
-
-Green verify run: https://github.com/Uni-courses-CSS3004-ENG-1/tutorly/actions/runs/47496094958
+| Job | What |
+|---|---|
+| `verify` | `mvn verify` with three PostgreSQL services (5433 auth, 5434 catalog, 5435 booking), dev profile |
+| `e2e` | `docker compose up --build` (Kafka, three databases, two copies of each service, the gateway), then `e2e/smoke.sh` |
+| `deploy` | only a push to `main`, only after both are green: four images to ghcr.io, then the VPS |
 
 ### CD: every green push to main goes live
 
-Live: **https://83-141-102-109.sslip.io** (health: `/actuator/health`).
+Live: **https://83-141-102-109.sslip.io** (health: `/health/auth`, `/health/catalog`, `/health/booking`).
 
-The `deploy` job in the same workflow runs only on a push to `main` (a merged pull request) and only
-after `verify` passed:
+The `deploy` job:
 
-1. builds the `Dockerfile` and pushes `ghcr.io/uni-courses-css3004-eng-1/tutorly:<commit sha>` (and `:latest`)
-   to GitHub's container registry;
-2. copies `deploy/compose.yaml` and `deploy/Caddyfile` to `/opt/tutorly` on the VPS over SSH;
-3. runs `docker compose pull app` and `docker compose up -d` with `TAG=<commit sha>`;
-4. turns green only when `GET /actuator/health` answers `UP` over HTTPS within 3 minutes.
+1. builds and pushes `ghcr.io/uni-courses-css3004-eng-1/tutorly-{auth,catalog,booking,gateway}:<commit sha>`
+   (and `:latest`);
+2. copies `deploy/compose.yaml` to `/opt/tutorly` on the VPS over SSH;
+3. runs `docker compose pull` and `docker compose up -d --remove-orphans` with `TAG=<commit sha>`;
+4. turns green only when all three services answer `UP` through the gateway over HTTPS within 10 minutes.
 
-The server is a 1 vCPU / 1 GB Ubuntu 24.04 VPS (Hoster.kz, Astana). `deploy/compose.yaml` runs three
-containers:
-
-| Container | Role |
-|---|---|
-| `postgres` | PostgreSQL 16, data in the `pgdata` volume. No published port. |
-| `app` | The image of the deployed commit, `prod` profile, heap capped at 320 MB. |
-| `caddy` | Ports 80 and 443. Gets a Let's Encrypt certificate and forwards to `app:8080`. Also the payment provider stub on internal port 9090: `POST /payments/holds` -> 201. |
+The server is a 1 vCPU / 1 GB Ubuntu 24.04 VPS (Hoster.kz, Astana) with 2 GB of swap. Each Java copy
+uses about 230 MB (`-Xmx128m`, serial GC, C1 only), Kafka native about 240 MB, each PostgreSQL about
+60 MB. Six copies use the swap, which is fine with no real traffic. `AUTH_REPLICAS`,
+`CATALOG_REPLICAS` and `BOOKING_REPLICAS` in `.env` change the number of copies.
 
 HTTPS is required, not decoration: the refresh cookie is `Secure`, so a browser only sends it back
 over HTTPS. sslip.io resolves `83-141-102-109.sslip.io` to `83.141.102.109`, which gives the server
@@ -674,89 +767,53 @@ a certificate without buying a domain.
 
 | Secret | Where | What |
 |---|---|---|
-| `DB_PASSWORD`, `JWT_SECRET` | `/opt/tutorly/.env` on the server only, mode 600 | Random, made once by `setup-server.sh`; never in git or GitHub |
+| `AUTH_DB_PASSWORD`, `CATALOG_DB_PASSWORD`, `BOOKING_DB_PASSWORD`, `JWT_SECRET` | `/opt/tutorly/.env` on the server only, mode 600 | Random, made by `setup-server.sh`; never in git or GitHub |
 | `DEPLOY_SSH_KEY` | GitHub secret | Private key of the `deploy` user (docker group, no password, no sudo) |
 | `DEPLOY_KNOWN_HOSTS` | GitHub secret | The server's host key, so the job refuses an impostor server |
-| `GITHUB_TOKEN` | Given to every run by GitHub | Pushes the image; the server logs in with it only for the pull, then logs out |
-
-`deploy/setup-server.sh` prepared the server once: 2 GB swap, Docker, firewall (22, 80, 443 only),
-the `deploy` user, the `.env` secrets and key-only SSH (password login is off).
+| `GITHUB_TOKEN` | Given to every run by GitHub | Pushes the images; the server logs in with it only for the pull, then logs out |
 
 Roll back to an earlier commit on the server:
 
 ```text
 ssh deploy@83.141.102.109
-cd /opt/tutorly && TAG=<earlier commit sha> docker compose up -d app
+cd /opt/tutorly && TAG=<earlier commit sha> docker compose up -d
 ```
 
 ## Run it
 
-The `dev` profile connects to PostgreSQL 16 at `localhost:5432`, database `css`, user `css`,
-password `css`. Start the database and run the application with:
+The whole stack on a laptop (Docker, about 2 GB of memory):
 
 ```text
-docker compose up -d
+docker compose up --build -d      # Kafka, three databases, 2 x 3 services, the gateway
+open http://localhost:8080        # the page; the API is under the same address
+e2e/smoke.sh                      # sign-up -> Kafka -> booking -> confirm -> complete -> load balancer
+docker compose down               # add -v to delete the data
+```
+
+One service from an IDE, against the containers (dev profile; auth 8081, catalog 8082, booking 8083):
+
+```text
+docker compose up -d auth-db catalog-db booking-db kafka
 mvn -q verify
-mvn spring-boot:run
-docker compose down
+mvn -pl booking-service spring-boot:run
 ```
 
-The first boot of an empty database logs the profile, the migration, the payment provider address
-and then the lesson demo:
+Tests use the same three databases on 5433, 5434 and 5435, in their own `test` schema, with no Kafka:
+the relay is off, a test reads the outbox table to see what would be sent, and calls a listener's
+method with the JSON Kafka would deliver.
+
+Try the API through the gateway. Every API call except sign-up, login and the catalogue needs a token:
 
 ```text
-No active profile set, falling back to 1 default profile: "dev"
-Current version of schema "public": << Empty Schema >>
-Migrating schema "public" to version "1 - create lesson"
-Migrating schema "public" to version "2 - add tutor"
-Successfully applied 2 migrations to schema "public", now at version v2 (execution time 00:00.007s)
-Tomcat started on port 8080 (http) with context path '/'
-Lesson LES-2026-0042 arrived from the vendor as REQUESTED
-  REQUESTED -> COMPLETED: forbidden (An unpaid lesson cannot be completed)
-  REQUESTED -> CONFIRMED: allowed
-  CONFIRMED -> COMPLETED: allowed
-  COMPLETED -> CANCELLED: forbidden (Cannot move a lesson from COMPLETED to CANCELLED)
-Lesson LES-2026-0042 ends as COMPLETED
+TOKEN=$(curl -s -X POST localhost:8080/api/v1/auth/register -H 'Content-Type: application/json' \
+  -d '{"password":"correct-horse","role":"STUDENT","name":"Aliya","email":"aliya@example.com"}' | jq -r .accessToken)
+curl -i localhost:8080/api/me -H "Authorization: Bearer $TOKEN"          # auth-service
+curl -i localhost:8080/api/v1/account -H "Authorization: Bearer $TOKEN"  # catalog-service
+curl -i localhost:8080/api/v1/lessons/mine -H "Authorization: Bearer $TOKEN"  # booking-service
+curl -sI localhost:8080/api/v1/tutors | grep -i x-instance               # run it twice: two copies
 ```
 
-On a second boot, Flyway reports:
-
-```text
-Current version of schema "public": 2
-Schema "public" is up to date. No migration necessary.
-```
-
-Try the API and the health check on a running app. Every API call except login needs a token:
-
-```text
-STUDENT=$(curl -s -X POST localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \
-     -d '{"username":"aliya","password":"student-dev"}' | jq -r .accessToken)
-TUTOR=$(curl -s -X POST localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \
-     -d '{"username":"dana","password":"tutor-dev"}' | jq -r .accessToken)
-
-curl -i -X POST localhost:8080/api/v1/lessons -H 'Content-Type: application/json' \
-     -d '{"businessKey":"LES-2026-0100","subject":"Algebra"}'                         # 401, no token
-curl -i -X POST localhost:8080/api/v1/lessons -H "Authorization: Bearer $STUDENT" \
-     -H 'Content-Type: application/json' -d '{"businessKey":"LES-2026-0100","subject":"Algebra"}'  # 201 + Location
-curl -i -X POST localhost:8080/api/v1/lessons -H "Authorization: Bearer $STUDENT" -H 'X-Correlation-Id: demo-1' \
-     -H 'Content-Type: application/json' -d '{"businessKey":"LES-2026-0100","subject":"Algebra"}'  # 409, correlationId demo-1
-curl -i localhost:8080/api/me -H "Authorization: Bearer $STUDENT"                   # 200 aliya, ROLE_STUDENT
-curl -i -X POST localhost:8080/api/v1/lessons/<uuid>/confirm -H "Authorization: Bearer $STUDENT"  # 403, still REQUESTED
-curl -i -X POST localhost:8080/api/v1/lessons/<uuid>/confirm -H "Authorization: Bearer $TUTOR"    # 200 CONFIRMED
-curl -i localhost:8080/actuator/health                                              # 200 {"status":"UP"}
-curl -i localhost:8080/actuator/env                                                 # 404
-```
-
-The contract is at `http://localhost:8080/swagger-ui.html`.
-
-Production uses the `prod` profile and reads everything that varies from the environment:
-
-```text
-SPRING_PROFILES_ACTIVE=prod \
-CSS_DB_URL=jdbc:postgresql://<host>:5432/<db> CSS_DB_USER=<user> CSS_DB_PASSWORD=<password> \
-CSS_PAYMENT_URL=https://<payment-provider> CSS_JWT_SECRET=<32+ random characters> \
-java -jar target/tutoring-marketplace-1.0-SNAPSHOT.jar
-```
+The contracts: `http://localhost:8080/docs/auth/swagger-ui.html`, `/docs/catalog/...`, `/docs/booking/...`.
 
 ### Database already has the old table?
 
@@ -766,10 +823,10 @@ If a database contains the lesson table but has no Flyway history, startup fails
 Found non-empty schema(s) "public" but no schema history table
 ```
 
-Reset the local `css` database by connecting to the `postgres` database, not to `css`:
+Reset a local database by removing its volume, for example booking-db:
 
 ```text
-docker compose exec -T postgres psql -U css -d postgres -c 'DROP DATABASE IF EXISTS css WITH (FORCE);' -c 'CREATE DATABASE css OWNER css;'
+docker compose rm -sf booking-db && docker volume rm tutorly-local_booking_data && docker compose up -d booking-db
 ```
 
 Then run `mvn spring-boot:run` again. `baseline-on-migrate: false` is intentional and is not the

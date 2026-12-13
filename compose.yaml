@@ -1,9 +1,182 @@
+# Tutorly on a laptop, built from this folder.
+#
+#   docker compose up --build -d        the whole stack; open http://localhost:8080
+#   docker compose up -d auth-db catalog-db booking-db kafka
+#                                       only what the services need, to run them from an IDE or
+#                                       `mvn spring-boot:run` (dev profile: ports 8081, 8082, 8083)
+#
+# Every password here is a classroom value for a laptop; the server's are in /opt/tutorly/.env.
+name: tutorly-local
+
+# the same JVM settings for the three services: small heaps, so six copies fit in a small machine
+x-java: &java
+  JAVA_TOOL_OPTIONS: >-
+    -Xmx128m -Xss512k -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=48m
+    -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+  SPRING_PROFILES_ACTIVE: prod
+  CSS_KAFKA_SERVERS: kafka:9092
+  CSS_JWT_SECRET: dev-only-tutoring-jwt-secret-change-me-0123456789
+  # http://localhost has no HTTPS, so the refresh cookie must not be HTTPS-only here
+  APP_AUTH_SECURECOOKIE: "false"
+
+x-postgres-health: &postgres-health
+  interval: 5s
+  timeout: 5s
+  retries: 12
+
 services:
-  postgres:
+  # One Kafka broker that is also its own controller (KRaft, no ZooKeeper). The "native" image is
+  # Kafka compiled ahead of time: it starts in a second and needs far less memory than the JVM one.
+  kafka:
+    image: apache/kafka-native:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # kafka:9092 for the containers, localhost:9094 for a service started on the laptop
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # one broker, so one copy of everything
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # only the services create topics (see Topics.java), with the right partitions and settings
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # the image's user owns /home/appuser, so the volume mounted there is writable
+      KAFKA_LOG_DIRS: /home/appuser/data
+    ports:
+      - "9094:9094"
+    volumes:
+      - kafka_data:/home/appuser
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9092"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Database per service: three PostgreSQL servers, each with its own user and password.
+  # No service can read another's tables; they share data only through Kafka events.
+  auth-db:
     image: postgres:16
     environment:
-      POSTGRES_DB: css
-      POSTGRES_USER: css
-      POSTGRES_PASSWORD: css
+      POSTGRES_DB: auth
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: auth
     ports:
-      - "5432:5432"
+      - "5433:5432"
+    volumes:
+      - auth_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auth -d auth"]
+      <<: *postgres-health
+
+  catalog-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: catalog
+      POSTGRES_USER: catalog
+      POSTGRES_PASSWORD: catalog
+    ports:
+      - "5434:5432"
+    volumes:
+      - catalog_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalog -d catalog"]
+      <<: *postgres-health
+
+  booking-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: booking
+      POSTGRES_USER: booking
+      POSTGRES_PASSWORD: booking
+    ports:
+      - "5435:5432"
+    volumes:
+      - booking_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U booking -d booking"]
+      <<: *postgres-health
+
+  # The three services, two copies each. No published port: only the gateway reaches them.
+  auth-service:
+    build:
+      context: .
+      args:
+        SERVICE: auth-service
+    image: tutorly-auth:local
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      <<: *java
+      CSS_DB_URL: jdbc:postgresql://auth-db:5432/auth
+      CSS_DB_USER: auth
+      CSS_DB_PASSWORD: auth
+
+  catalog-service:
+    build:
+      context: .
+      args:
+        SERVICE: catalog-service
+    image: tutorly-catalog:local
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      <<: *java
+      CSS_DB_URL: jdbc:postgresql://catalog-db:5432/catalog
+      CSS_DB_USER: catalog
+      CSS_DB_PASSWORD: catalog
+
+  booking-service:
+    build:
+      context: .
+      args:
+        SERVICE: booking-service
+    image: tutorly-booking:local
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+    depends_on:
+      booking-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      <<: *java
+      CSS_DB_URL: jdbc:postgresql://booking-db:5432/booking
+      CSS_DB_USER: booking
+      CSS_DB_PASSWORD: booking
+      # the payment stub in the gateway's Caddyfile
+      CSS_PAYMENT_URL: http://gateway:9090
+
+  # Caddy: routes, load-balances and serves the page
+  gateway:
+    build: gateway
+    image: tutorly-gateway:local
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ":80"
+    ports:
+      - "8080:80"
+
+volumes:
+  kafka_data:
+  auth_data:
+  catalog_data:
+  booking_data:

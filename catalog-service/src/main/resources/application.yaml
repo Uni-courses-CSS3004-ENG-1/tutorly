@@ -1,0 +1,74 @@
+# catalog-service: shared by every profile. No URL and no password live here: they belong to
+# application-dev.yaml (the laptop) and application-prod.yaml (env vars).
+spring:
+  application:
+    name: catalog-service
+  profiles:
+    # a boot with no flag uses the laptop database; production sets SPRING_PROFILES_ACTIVE=prod
+    default: dev
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    show-sql: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    out-of-order: false
+  kafka:
+    admin:
+      # no Kafka at startup: stop, and let Docker start the service again, instead of running half-wired
+      fail-fast: true
+    producer:
+      # Kafka answers "stored" only when the event is safely written
+      acks: all
+    consumer:
+      # one group per service: two copies of booking-service share the partitions, catalog gets its own copy
+      group-id: ${spring.application.name}
+      # a service that starts for the first time reads every event from the beginning
+      auto-offset-reset: earliest
+
+springdoc:
+  override-with-generic-response: false
+
+server:
+  # a fallback is right for a port (never for a password); unset PORT keeps 8080
+  port: ${PORT:8080}
+  # behind the gateway: Location headers use the public https address Caddy received, not http://service:8080
+  forward-headers-strategy: framework
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+    include-exception: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+  info:
+    env:
+      enabled: true
+
+app:
+  jwt:
+    # the iss claim: a token issued by another product is a 401 here. Not a secret.
+    issuer: tutoring
+
+info:
+  app:
+    name: Tutoring marketplace
+    service: catalog-service
+    description: Tutors, students and the public catalogue
+
+logging:
+  pattern:
+    # %X reads MDC: every line written during a request carries the id CorrelationFilter chose.
+    # A line outside a request prints "correlationId=".
+    level: "%5p correlationId=%X{correlationId:-}"
