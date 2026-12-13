@@ -1,7 +1,9 @@
-target
+# only poms and src go into the build; never local builds, the frontend's node_modules or git
+**/target
+frontend
 .git
-.idea
-.env
+.github
+deploy
+http
+postman
 *.md
-frontend/node_modules
-keys

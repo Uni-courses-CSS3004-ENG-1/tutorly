@@ -1,0 +1,21 @@
+# Tests only. They run against the laptop database but in their own schema, "test", so the rows they
+# create and delete never touch the data the running app shows. Flyway creates the schema if missing.
+spring:
+  datasource:
+    hikari:
+      schema: test
+  flyway:
+    schemas: test
+    default-schema: test
+  # Tests have no Kafka: no topics are created and no listener connects. A test calls a listener's
+  # method directly, and reads the outbox table to see what would have been sent.
+  kafka:
+    admin:
+      auto-create: false
+    listener:
+      auto-startup: false
+
+app:
+  outbox:
+    # the rows stay in the outbox, so a test can read them
+    relay: false

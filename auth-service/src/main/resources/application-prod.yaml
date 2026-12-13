@@ -1,0 +1,13 @@
+# Production reads everything that varies from the environment. There is no
+# default for a secret: a missing variable stops the boot instead of guessing.
+spring:
+  datasource:
+    url: ${CSS_DB_URL}
+    username: ${CSS_DB_USER}
+    password: ${CSS_DB_PASSWORD}
+  kafka:
+    bootstrap-servers: ${CSS_KAFKA_SERVERS}
+
+app:
+  jwt:
+    secret: ${CSS_JWT_SECRET}

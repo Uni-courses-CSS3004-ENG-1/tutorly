@@ -1,0 +1,18 @@
+# The laptop: catalog-db and Kafka from compose.yaml (`docker compose up -d catalog-db kafka`).
+# catalog/catalog is a classroom value like css/css before it, not a real secret.
+server:
+  # three services on one laptop need three ports; in Docker every service listens on 8080
+  port: ${PORT:8082}
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5434/catalog
+    username: catalog
+    password: catalog
+  kafka:
+    bootstrap-servers: localhost:9094
+
+app:
+  jwt:
+    # HS256 signs and checks with this one key: the same value in all three services. Laptop only; 32+ characters.
+    secret: dev-only-tutoring-jwt-secret-change-me-0123456789

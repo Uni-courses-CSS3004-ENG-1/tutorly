@@ -1,0 +1,95 @@
+# The gateway: the one public door of Tutorly. It does three jobs:
+#   1. routes each API path to the service that owns it,
+#   2. load-balances: every service runs as several copies, and requests take turns between them,
+#   3. serves the React page (site/, built from frontend/).
+#
+# SITE_ADDRESS is the public name. On the server it is 83-141-102-109.sslip.io, so Caddy gets a free
+# Let's Encrypt certificate (sslip.io answers that name with 83.141.102.109). On a laptop it is :80.
+# HTTPS matters: the refresh cookie is Secure, and a browser only sends it back over HTTPS.
+
+# The load balancer, used once per service below. {args[0]} is the service's name in Docker.
+(balanced) {
+	reverse_proxy {
+		# Docker's DNS answers a service name with one address per running copy; Caddy asks again
+		# every 5 seconds, so a copy that is added or removed is noticed without a reload
+		dynamic a {args[0]} 8080 {
+			refresh 5s
+		}
+		# take turns: copy 1, copy 2, copy 1, ...
+		lb_policy round_robin
+		# a copy that cannot be reached is skipped for 30 seconds, and the request goes to another one
+		fail_duration 30s
+		lb_try_duration 5s
+		lb_try_interval 250ms
+	}
+}
+
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	# 1. which service owns which path
+	@auth path /api/v1/auth/* /api/me
+	@catalog path /api/v1/tutors /api/v1/tutors/* /api/v1/students /api/v1/students/* /api/v1/account
+	@booking path /api/v1/lessons /api/v1/lessons/*
+
+	handle @auth {
+		import balanced auth-service
+	}
+	handle @catalog {
+		import balanced catalog-service
+	}
+	handle @booking {
+		import balanced booking-service
+	}
+
+	# 2. one health check per service, for the deploy job: /health/auth -> auth-service's /actuator/health
+	handle /health/auth {
+		rewrite * /actuator/health
+		import balanced auth-service
+	}
+	handle /health/catalog {
+		rewrite * /actuator/health
+		import balanced catalog-service
+	}
+	handle /health/booking {
+		rewrite * /actuator/health
+		import balanced booking-service
+	}
+
+	# 3. each service's own API contract: /docs/booking/swagger-ui.html. The prefix is cut before the
+	# service sees the path, and X-Forwarded-Prefix tells Swagger UI to put it back in its links.
+	handle_path /docs/auth/* {
+		reverse_proxy auth-service:8080 {
+			header_up X-Forwarded-Prefix /docs/auth
+		}
+	}
+	handle_path /docs/catalog/* {
+		reverse_proxy catalog-service:8080 {
+			header_up X-Forwarded-Prefix /docs/catalog
+		}
+	}
+	handle_path /docs/booking/* {
+		reverse_proxy booking-service:8080 {
+			header_up X-Forwarded-Prefix /docs/booking
+		}
+	}
+
+	# any other /api path belongs to no service
+	handle /api/* {
+		header Content-Type application/json
+		respond `{"code":"NOT_FOUND","message":"no such path","correlationId":"gateway"}` 404
+	}
+
+	# 4. the page: a file from site/, and index.html for anything else, so a reload on any page works
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# The payment provider stub, reachable only inside the Docker network (9090 is not published).
+# It accepts every hold with 201, so confirm works on the demo server.
+:9090 {
+	respond /payments/holds 201
+}

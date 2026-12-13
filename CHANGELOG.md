@@ -1,5 +1,15 @@
 # Changelog
 
+## Microservices
+- Split into auth-service, catalog-service and booking-service, plus a common library
+- Database per service: auth-db, catalog-db, booking-db (three PostgreSQL servers)
+- Kafka (KRaft): accounts.registered, catalog.profiles, lessons.completed; transactional outbox,
+  idempotent listeners, retries and dead-letter topics
+- Caddy gateway: path routing, round-robin load balancing over two copies of each service, the page
+- The JWT carries the profile id (pid); every service checks the token itself
+- CI: mvn verify against three databases, and an end-to-end job that runs the whole stack in Docker
+- CD: four images, the whole stack on the VPS, health of every service through the gateway
+
 ## CD
 - Deploy job: a green push to main builds the image, pushes it to ghcr.io and starts it on the VPS
 - VPS stack: PostgreSQL, the app and Caddy (HTTPS via Let's Encrypt, payment stub) in deploy/compose.yaml
