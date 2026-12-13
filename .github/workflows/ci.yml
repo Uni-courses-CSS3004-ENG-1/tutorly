@@ -88,7 +88,7 @@ jobs:
       contents: read
       packages: write
     env:
-      REGISTRY: ghcr.io/uni-courses-css3004-eng-1
+      IMAGE: ghcr.io/uni-courses-css3004-eng-1/tutorly
       SERVER: deploy@83.141.102.109
       SITE: https://83-141-102-109.sslip.io
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -97,21 +97,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # four images per commit: the tag is the commit sha, latest points at the newest.
-      # The source label links each image to this repository; without it ghcr.io refuses
-      # to let the workflow token create the package.
+      # Four images per commit, all in the one ghcr.io package "tutorly" (the workflow token may push to
+      # it, but may not create new packages): tutorly:auth-<sha>, tutorly:catalog-<sha>,
+      # tutorly:booking-<sha>, tutorly:gateway-<sha>, and <service>-latest for the newest.
+      # The source label links the image to this repository.
       - name: Build and push the images
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           label="org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
           for service in auth catalog booking; do
             docker build --label "$label" --build-arg SERVICE=$service-service \
-              -t "$REGISTRY/tutorly-$service:$GITHUB_SHA" -t "$REGISTRY/tutorly-$service:latest" .
+              -t "$IMAGE:$service-$GITHUB_SHA" -t "$IMAGE:$service-latest" .
           done
-          docker build --label "$label" -t "$REGISTRY/tutorly-gateway:$GITHUB_SHA" -t "$REGISTRY/tutorly-gateway:latest" gateway
-          for image in auth catalog booking gateway; do
-            docker push "$REGISTRY/tutorly-$image:$GITHUB_SHA"
-            docker push "$REGISTRY/tutorly-$image:latest"
+          docker build --label "$label" -t "$IMAGE:gateway-$GITHUB_SHA" -t "$IMAGE:gateway-latest" gateway
+          for service in auth catalog booking gateway; do
+            docker push "$IMAGE:$service-$GITHUB_SHA"
+            docker push "$IMAGE:$service-latest"
           done
 
       # the private key of the deploy user, and the server's own key so ssh knows it is talking to our server
