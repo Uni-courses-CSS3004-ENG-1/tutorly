@@ -750,8 +750,8 @@ Live: **https://83-141-102-109.sslip.io** (health: `/health/auth`, `/health/cata
 
 The `deploy` job:
 
-1. builds and pushes `ghcr.io/uni-courses-css3004-eng-1/tutorly-{auth,catalog,booking,gateway}:<commit sha>`
-   (and `:latest`);
+1. builds and pushes `ghcr.io/uni-courses-css3004-eng-1/tutorly:{auth,catalog,booking,gateway}-<commit sha>`
+   (and `<service>-latest`), four images as tags of the one package the workflow token may push to;
 2. copies `deploy/compose.yaml` to `/opt/tutorly` on the VPS over SSH;
 3. runs `docker compose pull` and `docker compose up -d --remove-orphans` with `TAG=<commit sha>`;
 4. turns green only when all three services answer `UP` through the gateway over HTTPS within 10 minutes.
