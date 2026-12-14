@@ -5,7 +5,9 @@
 - Loki + Alloy: the log of every container, labelled by service
 - Grafana at /grafana with a ready "Tutorly" dashboard; admin password in the server's .env
 - The gateway never routes /actuator: /docs/<service>/actuator is 404
-- CI e2e checks that Prometheus sees all 8 targets; the deploy check also asks Grafana
+- Server only (deploy/compose.yaml); the deploy health check also asks Grafana
+- cAdvisor 0.61 reads Docker 29's containerd image store
+- Database pool of 5 per copy: two copies no longer exceed PostgreSQL's connection limit
 
 ## Microservices
 - Split into auth-service, catalog-service and booking-service, plus a common library

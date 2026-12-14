@@ -192,7 +192,7 @@ services:
   # the numbers of every container: CPU and memory of Kafka, the databases, each service copy, the gateway.
   # Only the cheap metrics are kept, and they are refreshed every 30 seconds.
   cadvisor:
-    image: ghcr.io/google/cadvisor:v0.53.0
+    image: ghcr.io/google/cadvisor:v0.61.1
     restart: unless-stopped
     command:
       - --docker_only=true
@@ -202,6 +202,8 @@ services:
     volumes:
       - /:/rootfs:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Docker 29 keeps images in containerd; cAdvisor reads container details from it
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro
     mem_limit: 128m

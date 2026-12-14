@@ -1,7 +1,7 @@
 # CI: every push and pull request
 #   verify  mvn verify: every module's tests, each service against its own PostgreSQL (dev profile)
 #   e2e     the whole stack in Docker (Kafka, three databases, two copies of each service, the gateway)
-#           and e2e/smoke.sh through the gateway, then checks that Prometheus sees every target
+#           and e2e/smoke.sh through the gateway
 # CD: a push to main that passed both is built into four images and started on the VPS.
 name: ci
 on: [push, pull_request]
@@ -72,16 +72,6 @@ jobs:
           echo "the stack did not come up within 5 minutes"; exit 1
       - name: Smoke test
         run: e2e/smoke.sh
-      - name: Monitoring sees every service copy, the server and the containers
-        run: |
-          curl -fsS localhost:8080/grafana/api/health
-          for i in $(seq 1 24); do
-            down=$(docker compose exec -T prometheus wget -qO- localhost:9090/api/v1/targets \
-              | python3 -c 'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; print(len(t) != 8 or any(x["health"] != "up" for x in t))')
-            [ "$down" = False ] && exit 0
-            sleep 5
-          done
-          echo "Prometheus does not see 8 healthy targets"; exit 1
       - name: Logs of a failed run
         if: failure()
         run: docker compose ps && docker compose logs --tail 200
