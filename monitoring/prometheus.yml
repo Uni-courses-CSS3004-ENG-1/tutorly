@@ -1,0 +1,43 @@
+# Prometheus: every 15 seconds it asks each target for its numbers and keeps them for 7 days.
+#   the services      /actuator/prometheus on every running copy: requests, errors, JVM memory, DB pool, Kafka
+#   node-exporter     the server itself: CPU, RAM, swap, disk, uptime
+#   cadvisor          every container: CPU and memory of Kafka, the databases, the services, the gateway
+# `up` is 1 when a target answered and 0 when it did not: the dashboard shows it as UP / DOWN.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+
+scrape_configs:
+  # Each service runs as several copies. Docker's DNS answers a service name with one address per
+  # copy (the same trick the gateway uses), so Prometheus finds every copy, and a new one within 15s.
+  - job_name: auth-service
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [auth-service]
+        type: A
+        port: 8080
+        refresh_interval: 15s
+
+  - job_name: catalog-service
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [catalog-service]
+        type: A
+        port: 8080
+        refresh_interval: 15s
+
+  - job_name: booking-service
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [booking-service]
+        type: A
+        port: 8080
+        refresh_interval: 15s
+
+  - job_name: server
+    static_configs:
+      - targets: [node-exporter:9100]
+
+  - job_name: containers
+    static_configs:
+      - targets: [cadvisor:8080]

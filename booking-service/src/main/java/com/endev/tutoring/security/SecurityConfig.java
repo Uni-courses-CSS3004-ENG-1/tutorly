@@ -19,7 +19,7 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain api(HttpSecurity http, SecurityErrors errors) throws Exception {
         return ApiSecurity.chain(http, errors, rules -> rules
-                // 1. health and info for the gateway and the deploy check; nothing else of actuator exists
+                // 1. health and info for the gateway and the deploy check, prometheus for Prometheus; nothing else of actuator exists
                 .requestMatchers(HttpMethod.GET, "/actuator/**").permitAll()
                 // 2. the API contract
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()

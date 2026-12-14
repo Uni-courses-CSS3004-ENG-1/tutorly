@@ -1,7 +1,7 @@
 # The gateway: the one public door of Tutorly. It does three jobs:
 #   1. routes each API path to the service that owns it,
 #   2. load-balances: every service runs as several copies, and requests take turns between them,
-#   3. serves the React page (site/, built from frontend/).
+#   3. serves the React page (site/, built from frontend/), and Grafana under /grafana.
 #
 # SITE_ADDRESS is the public name. On the server it is 83-141-102-109.sslip.io, so Caddy gets a free
 # Let's Encrypt certificate (sslip.io answers that name with 83.141.102.109). On a laptop it is :80.
@@ -58,20 +58,29 @@
 
 	# 3. each service's own API contract: /docs/booking/swagger-ui.html. The prefix is cut before the
 	# service sees the path, and X-Forwarded-Prefix tells Swagger UI to put it back in its links.
+	# /actuator is cut off: the metrics are for Prometheus inside Docker only, never public.
 	handle_path /docs/auth/* {
+		respond /actuator* 404
 		reverse_proxy auth-service:8080 {
 			header_up X-Forwarded-Prefix /docs/auth
 		}
 	}
 	handle_path /docs/catalog/* {
+		respond /actuator* 404
 		reverse_proxy catalog-service:8080 {
 			header_up X-Forwarded-Prefix /docs/catalog
 		}
 	}
 	handle_path /docs/booking/* {
+		respond /actuator* 404
 		reverse_proxy booking-service:8080 {
 			header_up X-Forwarded-Prefix /docs/booking
 		}
+	}
+
+	# 4. Grafana, the monitoring page, with its own login. Prometheus and Loki publish no port.
+	handle /grafana* {
+		reverse_proxy grafana:3000
 	}
 
 	# any other /api path belongs to no service
@@ -80,7 +89,7 @@
 		respond `{"code":"NOT_FOUND","message":"no such path","correlationId":"gateway"}` 404
 	}
 
-	# 4. the page: a file from site/, and index.html for anything else, so a reload on any page works
+	# 5. the page: a file from site/, and index.html for anything else, so a reload on any page works
 	handle {
 		root * /srv
 		try_files {path} /index.html

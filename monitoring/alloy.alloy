@@ -1,0 +1,41 @@
+// Grafana Alloy: reads the log of every container from Docker and sends each line to Loki.
+// Every line gets two labels, so Grafana can filter by them:
+//   service    the compose service: auth-service, kafka, gateway, ...
+//   container  the exact copy: tutorly-auth-service-1, tutorly-auth-service-2, ...
+
+// 1. ask Docker which containers are running
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// 2. turn Docker's details into the two labels
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  // Docker names start with a slash: "/tutorly-auth-service-1" becomes "tutorly-auth-service-1"
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+// 3. follow the logs of those containers
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.write.loki.receiver]
+}
+
+// 4. send them to Loki
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -728,7 +728,27 @@ and every log line via `logging.pattern.level: "%5p correlationId=%X{correlation
 
 We ship two signals: **logs** (with `correlationId=`) and **metrics**. The metrics are in-process:
 the `RestClient` is built from Boot's `RestClient.Builder`, so Micrometer times every call.
-`GET /actuator/metrics` stays **404**; `exposure.include` is `health,info`.
+`GET /actuator/metrics` stays **404**; `exposure.include` is `health,info,prometheus`.
+
+### Monitoring: Prometheus, Loki and Grafana
+
+Open **/grafana** (laptop: http://localhost:8080/grafana, `admin` / `admin`; server:
+https://83-141-102-109.sslip.io/grafana, `admin` / `GRAFANA_PASSWORD` from `/opt/tutorly/.env`). The
+"Tutorly" dashboard opens first. The configs are in `monitoring/`, and both compose files start everything.
+
+| Container | Job |
+|---|---|
+| `prometheus` | every 15 s reads the numbers below and keeps them 7 days (`monitoring/prometheus.yml`) |
+| the services | `/actuator/prometheus` on every copy (found via Docker DNS, like the gateway): requests, 5xx, response time, JVM heap, DB pool |
+| `node-exporter` | the server: CPU, RAM, swap, disk, network, uptime |
+| `cadvisor` | each container's CPU and memory (empty on Docker Desktop for Mac: it cannot read its image store) |
+| `alloy` | reads every container's log from Docker and sends it to Loki, labelled `service` and `container` |
+| `loki` | keeps the log lines 7 days (`monitoring/loki.yaml`) |
+| `grafana` | the dashboard; data sources and dashboard are provisioned from `monitoring/grafana` |
+
+None of them publishes a port: only Grafana is reachable, through the gateway, with a login.
+`/actuator/prometheus` is read inside Docker only; the gateway answers 404 for `/docs/<service>/actuator`.
+To see the server password: `ssh root@83.141.102.109 grep GRAFANA /opt/tutorly/.env`.
 
 ## Docker, CI and CD
 

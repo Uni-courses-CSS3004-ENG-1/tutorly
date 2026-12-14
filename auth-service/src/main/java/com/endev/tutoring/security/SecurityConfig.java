@@ -22,7 +22,7 @@ public class SecurityConfig {
                 // 1. sign up, log in, refresh and log out need no token: they are how you get one
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register",
                         "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
-                // 2. health and info for the gateway and the deploy check; nothing else of actuator exists
+                // 2. health and info for the gateway and the deploy check, prometheus for Prometheus; nothing else of actuator exists
                 .requestMatchers(HttpMethod.GET, "/actuator/**").permitAll()
                 // 3. the API contract
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()

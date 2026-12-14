@@ -32,10 +32,10 @@ usermod -aG docker deploy
 mkdir -p /opt/tutorly
 chown deploy:deploy /opt/tutorly
 
-# 5. The secrets of the stack: one password per database and the JWT key. They are made here and
+# 5. The secrets of the stack: one password per database, the JWT key and Grafana's admin password. They are made here and
 #    never leave the server. A key that is already in .env is kept, so this also upgrades an old .env.
 touch /opt/tutorly/.env
-for key in AUTH_DB_PASSWORD CATALOG_DB_PASSWORD BOOKING_DB_PASSWORD JWT_SECRET; do
+for key in AUTH_DB_PASSWORD CATALOG_DB_PASSWORD BOOKING_DB_PASSWORD JWT_SECRET GRAFANA_PASSWORD; do
   grep -q "^$key=" /opt/tutorly/.env || printf '%s=%s\n' "$key" "$(openssl rand -hex 32)" >> /opt/tutorly/.env
 done
 chown deploy:deploy /opt/tutorly/.env
