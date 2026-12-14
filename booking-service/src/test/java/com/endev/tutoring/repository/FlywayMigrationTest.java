@@ -30,8 +30,8 @@ class FlywayMigrationTest {
                 ORDER BY installed_rank
                 """);
 
-        // booking-db's own three migrations: the profile copies, the lesson table, the outbox
-        assertEquals(3, history.size());
+        // booking-db's own migrations: the profile copies, the lesson table, the old outbox and its removal
+        assertEquals(4, history.size());
         assertAll(
                 () -> assertEquals("1", history.get(0).get("version")),
                 () -> assertEquals("create profile copies", history.get(0).get("description")),
@@ -39,6 +39,8 @@ class FlywayMigrationTest {
                 () -> assertEquals("create lesson", history.get(1).get("description")),
                 () -> assertEquals("3", history.get(2).get("version")),
                 () -> assertEquals("create outbox", history.get(2).get("description")),
+                () -> assertEquals("4", history.get(3).get("version")),
+                () -> assertEquals("drop outbox", history.get(3).get("description")),
                 () -> history.forEach(row -> assertEquals(Boolean.TRUE, row.get("success"))));
     }
 

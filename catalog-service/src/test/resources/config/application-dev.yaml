@@ -8,7 +8,7 @@ spring:
     schemas: test
     default-schema: test
   # Tests have no Kafka: no topics are created and no listener connects. A test calls a listener's
-  # method directly, and reads the outbox table to see what would have been sent.
+  # method directly, and mocks KafkaProducer to see what would have been sent.
   kafka:
     admin:
       auto-create: false
@@ -16,6 +16,6 @@ spring:
       auto-startup: false
 
 app:
-  outbox:
-    # the rows stay in the outbox, so a test can read them
-    relay: false
+  kafka:
+    # KafkaProducer only logs, it sends nothing
+    enabled: false

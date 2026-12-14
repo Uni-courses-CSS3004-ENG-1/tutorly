@@ -1,14 +1,15 @@
 package com.endev.tutoring.messaging;
 
 import com.endev.tutoring.CatalogServiceApplication;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
@@ -22,12 +23,17 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 // What catalog-service does with the events of the other two services. The listeners are called with
-// the JSON exactly as Kafka would hand it over; Kafka itself is tested by e2e/smoke.sh.
+// the JSON exactly as Kafka would hand it over, and KafkaProducer is a mock, so a test sees what would
+// be sent. Kafka itself is tested by e2e/smoke.sh.
 @SpringBootTest(classes = CatalogServiceApplication.class)
 @AutoConfigureMockMvc
 class CatalogEventsTest {
@@ -45,8 +51,8 @@ class CatalogEventsTest {
     @Autowired
     private JdbcTemplate jdbc;
 
-    @Autowired
-    private ObjectMapper json;
+    @MockitoBean
+    private KafkaProducer kafkaProducer;
 
     @Autowired
     private AccountRegisteredListener signUps;
@@ -58,7 +64,6 @@ class CatalogEventsTest {
     @BeforeEach
     void cleanRows() {
         jdbc.update("DELETE FROM taught_lesson");
-        jdbc.update("DELETE FROM outbox");
         jdbc.update("DELETE FROM student");
         jdbc.update("DELETE FROM tutor");
     }
@@ -90,16 +95,14 @@ class CatalogEventsTest {
 
     // each new profile is announced on catalog.profiles, so booking-service can copy it
     @Test
-    void aNewProfileLeavesOneEventForBooking() throws Exception {
+    void aNewProfileSendsOneEventForBooking() throws Exception {
         signUps.on(DANA_SIGNED_UP);
 
-        String payload = jdbc.queryForObject(
-                "SELECT payload FROM outbox WHERE topic = 'catalog.profiles' AND event_key = ?",
-                String.class, DANA.toString());
-        ProfileCreated event = json.readValue(payload, ProfileCreated.class);
+        ArgumentCaptor<Object> sent = ArgumentCaptor.forClass(Object.class);
+        verify(kafkaProducer).sendEvent(eq(Topics.PROFILES), eq(DANA), sent.capture());
+        ProfileCreated event = (ProfileCreated) sent.getValue();
         assertAll(
-                () -> assertEquals(new ProfileCreated(DANA, "TUTOR", "Dana Smith", new BigDecimal("25.0")).id(),
-                        event.id()),
+                () -> assertEquals(DANA, event.id()),
                 () -> assertEquals("TUTOR", event.role()),
                 () -> assertEquals("Dana Smith", event.name()),
                 () -> assertEquals(0, new BigDecimal("25.00").compareTo(event.hourlyRate())));
@@ -111,9 +114,8 @@ class CatalogEventsTest {
         signUps.on(DANA_SIGNED_UP);
         signUps.on(DANA_SIGNED_UP);
 
-        assertAll(
-                () -> assertEquals(1, count("SELECT count(*) FROM tutor")),
-                () -> assertEquals(1, count("SELECT count(*) FROM outbox WHERE topic = 'catalog.profiles'")));
+        assertEquals(1, count("SELECT count(*) FROM tutor"));
+        verify(kafkaProducer, times(1)).sendEvent(eq(Topics.PROFILES), any(), any());
     }
 
     // right after sign-up the event may still be on its way: no profile yet is a 404, and the page retries
