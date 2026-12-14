@@ -6,6 +6,10 @@ spring:
   profiles:
     # a boot with no flag uses the laptop database; production sets SPRING_PROFILES_ACTIVE=prod
     default: dev
+  datasource:
+    hikari:
+      # 5 connections per copy: two copies (10) fit in PostgreSQL's 17 (max_connections 20, minus 3 reserved)
+      maximum-pool-size: 5
   jpa:
     hibernate:
       ddl-auto: validate
