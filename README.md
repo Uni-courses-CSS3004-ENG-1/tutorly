@@ -732,16 +732,16 @@ the `RestClient` is built from Boot's `RestClient.Builder`, so Micrometer times 
 
 ### Monitoring: Prometheus, Loki and Grafana
 
-Open **/grafana** (laptop: http://localhost:8080/grafana, `admin` / `admin`; server:
-https://83-141-102-109.sslip.io/grafana, `admin` / `GRAFANA_PASSWORD` from `/opt/tutorly/.env`). The
-"Tutorly" dashboard opens first. The configs are in `monitoring/`, and both compose files start everything.
+Monitoring runs on the server only: https://83-141-102-109.sslip.io/grafana, `admin` /
+`GRAFANA_PASSWORD` from `/opt/tutorly/.env`. The "Tutorly" dashboard opens first. The configs are in
+`monitoring/`; `deploy/compose.yaml` starts them. The laptop `compose.yaml` has no monitoring.
 
 | Container | Job |
 |---|---|
 | `prometheus` | every 15 s reads the numbers below and keeps them 7 days (`monitoring/prometheus.yml`) |
 | the services | `/actuator/prometheus` on every copy (found via Docker DNS, like the gateway): requests, 5xx, response time, JVM heap, DB pool |
 | `node-exporter` | the server: CPU, RAM, swap, disk, network, uptime |
-| `cadvisor` | each container's CPU and memory (empty on Docker Desktop for Mac: it cannot read its image store) |
+| `cadvisor` | each container's CPU and memory |
 | `alloy` | reads every container's log from Docker and sends it to Loki, labelled `service` and `container` |
 | `loki` | keeps the log lines 7 days (`monitoring/loki.yaml`) |
 | `grafana` | the dashboard; data sources and dashboard are provisioned from `monitoring/grafana` |
