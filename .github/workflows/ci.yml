@@ -1,7 +1,7 @@
 # CI: every push and pull request
 #   verify  mvn verify: every module's tests, each service against its own PostgreSQL (dev profile)
 #   e2e     the whole stack in Docker (Kafka, three databases, two copies of each service, the gateway)
-#           and e2e/smoke.sh through the gateway
+#           and e2e/smoke.sh through the gateway, then checks that Prometheus sees every target
 # CD: a push to main that passed both is built into four images and started on the VPS.
 name: ci
 on: [push, pull_request]
@@ -72,6 +72,16 @@ jobs:
           echo "the stack did not come up within 5 minutes"; exit 1
       - name: Smoke test
         run: e2e/smoke.sh
+      - name: Monitoring sees every service copy, the server and the containers
+        run: |
+          curl -fsS localhost:8080/grafana/api/health
+          for i in $(seq 1 24); do
+            down=$(docker compose exec -T prometheus wget -qO- localhost:9090/api/v1/targets \
+              | python3 -c 'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; print(len(t) != 8 or any(x["health"] != "up" for x in t))')
+            [ "$down" = False ] && exit 0
+            sleep 5
+          done
+          echo "Prometheus does not see 8 healthy targets"; exit 1
       - name: Logs of a failed run
         if: failure()
         run: docker compose ps && docker compose logs --tail 200
@@ -124,9 +134,13 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
 
       # copy the stack, pull this commit's images, start what changed, remove what no longer exists
+      # monitoring/ holds the Prometheus, Loki, Alloy and Grafana configs the compose file mounts.
+      # The Grafana password is made once on the server, like the other secrets, and never leaves it.
       - name: Deploy to the VPS
         run: |
           scp deploy/compose.yaml "$SERVER:/opt/tutorly/"
+          scp -r monitoring "$SERVER:/opt/tutorly/"
+          ssh "$SERVER" 'grep -q "^GRAFANA_PASSWORD=" /opt/tutorly/.env || echo "GRAFANA_PASSWORD=$(openssl rand -hex 16)" >> /opt/tutorly/.env'
           echo "$GH_TOKEN" | ssh "$SERVER" "docker login ghcr.io -u $GITHUB_ACTOR --password-stdin"
           ssh "$SERVER" "cd /opt/tutorly && export TAG=$GITHUB_SHA && docker compose pull --quiet && docker compose up -d --remove-orphans"
           ssh "$SERVER" "docker logout ghcr.io && docker image prune -f"
@@ -137,7 +151,7 @@ jobs:
         run: |
           for i in $(seq 1 120); do
             if curl -fsS "$SITE/health/auth" && curl -fsS "$SITE/health/catalog" \
-               && curl -fsS "$SITE/health/booking"; then exit 0; fi
+               && curl -fsS "$SITE/health/booking" && curl -fsS "$SITE/grafana/api/health"; then exit 0; fi
             sleep 5
           done
           echo "the services did not report UP within 10 minutes"

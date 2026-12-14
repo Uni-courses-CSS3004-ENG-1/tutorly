@@ -47,7 +47,8 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # prometheus: read by Prometheus inside Docker. The gateway never routes /actuator, so it is not public.
+        include: health,info,prometheus
   endpoint:
     health:
       show-details: never
@@ -55,6 +56,10 @@ management:
   info:
     env:
       enabled: true
+  metrics:
+    tags:
+      # every metric says which service it came from, e.g. application="auth-service"
+      application: ${spring.application.name}
 
 app:
   jwt:

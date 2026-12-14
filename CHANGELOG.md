@@ -1,5 +1,12 @@
 # Changelog
 
+## Monitoring
+- Prometheus: every service copy (/actuator/prometheus), the server (node-exporter), the containers (cAdvisor)
+- Loki + Alloy: the log of every container, labelled by service
+- Grafana at /grafana with a ready "Tutorly" dashboard; admin password in the server's .env
+- The gateway never routes /actuator: /docs/<service>/actuator is 404
+- CI e2e checks that Prometheus sees all 8 targets; the deploy check also asks Grafana
+
 ## Microservices
 - Split into auth-service, catalog-service and booking-service, plus a common library
 - Database per service: auth-db, catalog-db, booking-db (three PostgreSQL servers)

@@ -56,10 +56,10 @@ class ProfileFilesTest {
         }
 
         @Test
-        void exposesOnlyHealthAndInfoAndHidesHealthDetails() throws IOException {
+        void exposesHealthInfoPrometheusAndHidesHealthDetails() throws IOException {
             PropertySource<?> shared = yaml("application.yaml");
             assertAll(
-                    () -> assertEquals("health,info", text(shared, "management.endpoints.web.exposure.include")),
+                    () -> assertEquals("health,info,prometheus", text(shared, "management.endpoints.web.exposure.include")),
                     () -> assertEquals("never", text(shared, "management.endpoint.health.show-details")));
         }
 

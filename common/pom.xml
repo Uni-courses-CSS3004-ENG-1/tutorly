@@ -25,6 +25,12 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
+    <!-- /actuator/prometheus: the numbers Prometheus collects (requests, JVM memory, database pool, Kafka) -->
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
+      <scope>runtime</scope>
+    </dependency>
     <!-- starter-web does not bring the validator; without this @Valid does nothing -->
     <dependency>
       <groupId>org.springframework.boot</groupId>

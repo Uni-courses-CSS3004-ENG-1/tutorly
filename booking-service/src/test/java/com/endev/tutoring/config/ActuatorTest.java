@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
@@ -23,6 +24,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = BookingServiceApplication.class)
 @AutoConfigureMockMvc
+// tests switch metrics export off by default; this turns /actuator/prometheus back on, as in production
+@AutoConfigureObservability(tracing = false)
 class ActuatorTest {
 
     @Autowired
@@ -49,9 +52,20 @@ class ActuatorTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.app.name", is("Tutoring marketplace")));
         }
+
+        // Prometheus reads this every 15 seconds: plain text, one number per line
+        @Test
+        void prometheusShowsMetricsButNoSecrets() throws Exception {
+            mvc.perform(get("/actuator/prometheus"))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("jvm_memory_used_bytes")))
+                    .andExpect(content().string(containsString("application=\"booking-service\"")))
+                    .andExpect(content().string(not(containsString("jdbc:"))))
+                    .andExpect(content().string(not(containsString("password"))));
+        }
     }
 
-    // exposure.include is health,info: every other endpoint does not exist, so it is 404. Never the payload.
+    // exposure.include is health,info,prometheus: every other endpoint does not exist, so it is 404. Never the payload.
     @Nested
     @DisplayName("not exposed")
     class NotExposed {

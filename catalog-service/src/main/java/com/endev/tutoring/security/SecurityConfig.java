@@ -21,7 +21,7 @@ public class SecurityConfig {
         return ApiSecurity.chain(http, errors, rules -> rules
                 // 1. the public catalogue: the page shows it before anyone logs in
                 .requestMatchers(HttpMethod.GET, "/api/v1/tutors").permitAll()
-                // 2. health and info for the gateway and the deploy check; nothing else of actuator exists
+                // 2. health and info for the gateway and the deploy check, prometheus for Prometheus; nothing else of actuator exists
                 .requestMatchers(HttpMethod.GET, "/actuator/**").permitAll()
                 // 3. the API contract
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
