@@ -31,34 +31,38 @@ PostgreSQL database, and the services share data only through Kafka events.
 
 | Service | Owns | Database | Writes to Kafka | Reads from Kafka |
 |---|---|---|---|---|
-| `auth-service` | accounts, passwords (BCrypt), login, refresh cookie, JWT signing | `auth-db`: `app_user`, `outbox` | `accounts.registered` | none |
-| `catalog-service` | tutors, students, the public catalogue, "my profile" | `catalog-db`: `tutor`, `student`, `taught_lesson`, `outbox` | `catalog.profiles` | `accounts.registered`, `lessons.completed` |
-| `booking-service` | lessons, booking, confirm/complete/cancel, payment hold | `booking-db`: `lesson`, `tutor_copy`, `student_copy`, `outbox` | `lessons.completed` | `catalog.profiles` |
+| `auth-service` | accounts, passwords (BCrypt), login, refresh cookie, JWT signing | `auth-db`: `app_user` | `accounts.registered` | none |
+| `catalog-service` | tutors, students, the public catalogue, "my profile" | `catalog-db`: `tutor`, `student`, `taught_lesson` | `catalog.profiles` | `accounts.registered`, `lessons.completed` |
+| `booking-service` | lessons, booking, confirm/complete/cancel, payment hold | `booking-db`: `lesson`, `tutor_copy`, `student_copy` | `lessons.completed` | `catalog.profiles` |
 | `gateway` | routing, load balancing, HTTPS, the page | none | none | none |
 
 ### One user story across the services
 
-1. **Sign-up.** `POST /api/v1/auth/register` reaches auth-service. One transaction saves the account
-   with a new profile id and writes an `accounts.registered` event into auth-db's `outbox` table.
+1. **Sign-up.** `POST /api/v1/auth/register` reaches auth-service. It saves the account with a new
+   profile id and sends an `accounts.registered` event to Kafka.
    The answer is a token whose `pid` claim is that profile id.
 2. **Profile.** catalog-service reads the event and creates the tutor or student row with the same id.
-   It writes a `catalog.profiles` event in the same transaction.
+   Then it sends a `catalog.profiles` event.
 3. **Copy.** booking-service reads `catalog.profiles` and keeps a small copy of the profile
    (`tutor_copy`: name and price, `student_copy`: name). It can now book that tutor without calling
    catalog-service.
 4. **Booking.** A student books, and the tutor confirms (payment hold) and completes. Who the caller is
-   comes from the token: `sub`, `roles` and `pid`. Completing writes a `lessons.completed` event.
+   comes from the token: `sub`, `roles` and `pid`. Completing sends a `lessons.completed` event.
 5. **Catalogue.** catalog-service reads `lessons.completed` and counts the lesson on the tutor's card.
 
-### Why an outbox
+### How a service sends and reads events
 
-A service never sends to Kafka in the middle of its work. It writes the event as a row in its own
-`outbox` table, in the same database transaction as the change (`Outbox` in common). Either both are
-saved or neither is. `OutboxRelay` then sends unsent rows to Kafka a few times a second and marks
-them sent. If Kafka is down, the rows wait and nothing is lost. `FOR UPDATE SKIP LOCKED` lets two copies
-of a service relay at the same time without sending a row twice at once.
+Sending: one class, `KafkaProducer` in common. A service saves its row, then calls
+`kafkaProducer.sendEvent(topic, id, event)`; the event goes to Kafka as JSON, with the id as the key.
 
-Delivery is therefore *at least once*, and every listener is safe to run twice:
+```java
+kafkaProducer.sendEvent(Topics.PROFILES, tutor.id(), new ProfileCreated(...));
+```
+
+Reading: a `@KafkaListener` method per topic (`AccountRegisteredListener`, `LessonCompletedListener`,
+`ProfileCreatedListener`). It gets the JSON string and turns it back into the event record.
+
+Kafka may deliver an event more than once, so every listener is safe to run twice:
 
 | Listener | Same event twice |
 |---|---|
@@ -66,8 +70,11 @@ Delivery is therefore *at least once*, and every listener is safe to run twice:
 | catalog: `lessons.completed` | `taught_lesson.lesson_id` is the primary key: `ON CONFLICT DO NOTHING` |
 | booking: `catalog.profiles` | `merge` overwrites the copy with the same values |
 
-A listener that throws is retried 3 times, one second apart. After that the message goes to
-`<topic>.DLT` (dead letters) and the listener moves on (`Topics.kafkaErrors`).
+A listener that throws is tried again by Spring Kafka (10 times in all); after that the error is
+logged and the listener moves on to the next event.
+
+The trade-off of sending straight to Kafka: if Kafka is down at the moment a row is saved, that one
+event is lost (the error is in the log). With one broker on one machine, that is accepted here.
 
 ### Topics
 
@@ -76,7 +83,6 @@ A listener that throws is retried 3 times, one second apart. After that the mess
 | `accounts.registered` | profile id | 3 | compacted: the newest event per key is kept forever |
 | `catalog.profiles` | profile id | 3 | compacted, so a new copy of booking-service can rebuild every profile |
 | `lessons.completed` | lesson id | 3 | compacted |
-| `*.DLT` | as received | 1 | default |
 
 Each service is one consumer group (`group-id` = service name). The two copies of a service share
 the three partitions, so each event is handled by one copy. The broker's auto-create is off: topics
@@ -143,8 +149,8 @@ in the database matters because another client must not be able to write an unkn
 
 ```text
 common/            a library jar, no main class: errors (ApiException, GlobalExceptionHandler),
-                   correlation id, the token check (ApiSecurity, JwtConfig, Caller), the outbox
-                   (Outbox, OutboxRelay), the Kafka topics and the event records, X-Instance
+                   correlation id, the token check (ApiSecurity, JwtConfig, Caller), KafkaProducer,
+                   the Kafka topics and the event records, X-Instance
 auth-service/      AuthServiceApplication: AuthController, MeController, AccountService, TokenService
 catalog-service/   CatalogServiceApplication: TutorController, StudentController, AccountController,
                    ProfileService, AccountRegisteredListener, LessonCompletedListener
@@ -163,9 +169,10 @@ same packages as before (`controller/`, `service/`, `repository/`, `entity/`, `m
 ## Storage
 
 Each service has its own migrations in `<service>/src/main/resources/db/migration/` and runs them on
-its own database: auth-db `V1__create_app_user`, `V2__create_outbox`; catalog-db
-`V1__create_tutor_and_student`, `V2__create_taught_lesson`, `V3__create_outbox`; booking-db
-`V1__create_profile_copies`, `V2__create_lesson`, `V3__create_outbox`. The history below is how the
+its own database: auth-db `V1__create_app_user`, `V2__create_outbox`, `V3__drop_outbox`; catalog-db
+`V1__create_tutor_and_student`, `V2__create_taught_lesson`, `V3__create_outbox`, `V4__drop_outbox`;
+booking-db `V1__create_profile_copies`, `V2__create_lesson`, `V3__create_outbox`, `V4__drop_outbox`
+(the outbox was replaced by `KafkaProducer`; a migration that already ran is never deleted). The history below is how the
 lesson table grew in the monolith; the microservices start from its final shape.
 
 `V1__create_lesson.sql` creates the original lesson table:
@@ -799,8 +806,8 @@ mvn -pl booking-service spring-boot:run
 ```
 
 Tests use the same three databases on 5433, 5434 and 5435, in their own `test` schema, with no Kafka:
-the relay is off, a test reads the outbox table to see what would be sent, and calls a listener's
-method with the JSON Kafka would deliver.
+`app.kafka.enabled=false` makes `KafkaProducer` send nothing, a test mocks it to see what would be
+sent, and calls a listener's method with the JSON Kafka would deliver.
 
 Try the API through the gateway. Every API call except sign-up, login and the catalogue needs a token:
 

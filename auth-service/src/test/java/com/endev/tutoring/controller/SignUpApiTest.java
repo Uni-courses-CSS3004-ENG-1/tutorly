@@ -1,20 +1,24 @@
 package com.endev.tutoring.controller;
 
 import com.endev.tutoring.AuthServiceApplication;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.endev.tutoring.messaging.AccountRegistered;
+import com.endev.tutoring.messaging.KafkaProducer;
+import com.endev.tutoring.messaging.Topics;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.math.BigDecimal;
-import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.contains;
@@ -22,8 +26,11 @@ import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.verify;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -31,10 +38,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// POST /api/v1/auth/register against PostgreSQL: the account and its accounts.registered event are one
-// transaction, the password is stored as a BCrypt hash, and the answer is a token like login's.
-// The profile row itself is catalog-service's job (ProfileServiceTest there); here the event is read
-// from the outbox table, where it waits for Kafka.
+// POST /api/v1/auth/register against PostgreSQL: the account is saved, an accounts.registered event is
+// sent, the password is stored as a BCrypt hash, and the answer is a token like login's.
+// The profile row itself is catalog-service's job; tests have no Kafka, so KafkaProducer is a mock
+// and a test checks what it was asked to send.
 @SpringBootTest(classes = AuthServiceApplication.class)
 @AutoConfigureMockMvc
 class SignUpApiTest {
@@ -56,6 +63,9 @@ class SignUpApiTest {
     @Autowired
     private ObjectMapper json;
 
+    @MockitoBean
+    private KafkaProducer kafkaProducer;
+
     @AfterEach
     void removeTestAccounts() {
         cleanTestAccounts();
@@ -64,13 +74,17 @@ class SignUpApiTest {
     @BeforeEach
     void cleanTestAccounts() {
         jdbc.update("DELETE FROM app_user WHERE username LIKE 'test-%' OR username LIKE '%@signup.test'");
-        jdbc.update("DELETE FROM outbox WHERE payload LIKE '%@signup.test%'");
     }
 
-    // the accounts.registered events waiting in the outbox for this email
+    // the accounts.registered events sent to Kafka in this test, for this email
     private int events(String email) {
-        return jdbc.queryForObject("SELECT count(*) FROM outbox WHERE topic = 'accounts.registered' AND payload LIKE ?",
-                Integer.class, "%\"" + email + "\"%");
+        return sentEvents().stream().filter(event -> email.equals(event.email())).toList().size();
+    }
+
+    private List<AccountRegistered> sentEvents() {
+        ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);
+        verify(kafkaProducer, atLeast(0)).sendEvent(eq(Topics.ACCOUNTS_REGISTERED), any(), events.capture());
+        return events.getAllValues().stream().map(AccountRegistered.class::cast).toList();
     }
 
     private ResultActions register(String body) throws Exception {
@@ -109,23 +123,21 @@ class SignUpApiTest {
         register(TUTOR).andExpect(status().isCreated());
 
         UUID tutorId = jdbc.queryForObject("SELECT tutor_id FROM app_user WHERE username = 'test-ruslan'", UUID.class);
-        Map<String, Object> event = jdbc.queryForMap(
-                "SELECT event_key, payload, sent_at FROM outbox WHERE topic = 'accounts.registered' AND event_key = ?",
-                tutorId.toString());
-        JsonNode payload = json.readTree((String) event.get("payload"));
+        // sent once, with the tutor id as the Kafka key
+        verify(kafkaProducer).sendEvent(eq(Topics.ACCOUNTS_REGISTERED), eq(tutorId), any());
+        AccountRegistered event = sentEvents().get(0);
+        String payload = json.writeValueAsString(event);
         assertAll(
-                () -> assertEquals(tutorId.toString(), payload.get("profileId").asText()),
-                () -> assertEquals("TUTOR", payload.get("role").asText()),
-                () -> assertEquals("Ruslan Ospanov", payload.get("name").asText()),
-                () -> assertEquals("ruslan@signup.test", payload.get("email").asText()),
-                () -> assertEquals("Biology", payload.get("subject").asText()),
-                () -> assertEquals(0, new BigDecimal("20.00").compareTo(payload.get("hourlyRate").decimalValue())),
-                () -> assertEquals("Cells, genes and ecosystems.", payload.get("bio").asText()),
-                // the relay is off in tests: the row is still waiting to be sent
-                () -> assertNull(event.get("sent_at")),
+                () -> assertEquals(tutorId, event.profileId()),
+                () -> assertEquals("TUTOR", event.role()),
+                () -> assertEquals("Ruslan Ospanov", event.name()),
+                () -> assertEquals("ruslan@signup.test", event.email()),
+                () -> assertEquals("Biology", event.subject()),
+                () -> assertEquals(0, new BigDecimal("20.00").compareTo(event.hourlyRate())),
+                () -> assertEquals("Cells, genes and ecosystems.", event.bio()),
                 // nothing about the password leaves auth-service
-                () -> assertFalse(((String) event.get("payload")).contains("correct-horse")),
-                () -> assertFalse(((String) event.get("payload")).contains("bcrypt")));
+                () -> assertFalse(payload.contains("correct-horse")),
+                () -> assertFalse(payload.contains("bcrypt")));
     }
 
     @Test

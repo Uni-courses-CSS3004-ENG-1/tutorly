@@ -2,8 +2,10 @@ package com.endev.tutoring.controller;
 
 import com.endev.tutoring.BookingServiceApplication;
 import com.endev.tutoring.client.PaymentPort;
+import com.endev.tutoring.messaging.KafkaProducer;
 import com.endev.tutoring.messaging.LessonCompleted;
 import com.endev.tutoring.messaging.ProfileCreatedListener;
+import com.endev.tutoring.messaging.Topics;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +34,8 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -41,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 // A student books dana, dana confirms and completes, and nobody else may touch the lesson.
 // booking-service alone: the tokens are jwt() stand-ins with the "pid" a real token carries, and the
 // tutors and student arrive the way they do in production, as catalog.profiles events.
-// The payment provider is a mock that accepts every hold.
+// The payment provider is a mock that accepts every hold; KafkaProducer is a mock too (no Kafka in tests).
 @SpringBootTest(classes = BookingServiceApplication.class)
 @AutoConfigureMockMvc
 class BookingFlowTest {
@@ -65,9 +69,11 @@ class BookingFlowTest {
     @MockitoBean
     private PaymentPort payments;
 
+    @MockitoBean
+    private KafkaProducer kafkaProducer;
+
     @AfterEach
     void removeTestRows() {
-        jdbc.update("DELETE FROM outbox");
         jdbc.update("DELETE FROM lesson");
     }
 
@@ -159,11 +165,8 @@ class BookingFlowTest {
         move(tutor(), lesson, "complete").andExpect(status().isOk()).andExpect(jsonPath("$.status", is("COMPLETED")));
         assertEquals("COMPLETED", storedStatus(lesson));
 
-        // one lessons.completed event waits in the outbox, for catalog-service to count
-        String payload = jdbc.queryForObject(
-                "SELECT payload FROM outbox WHERE topic = 'lessons.completed' AND event_key = ?",
-                String.class, lesson.toString());
-        assertEquals(new LessonCompleted(lesson, DANA), json.readValue(payload, LessonCompleted.class));
+        // one lessons.completed event is sent, for catalog-service to count
+        verify(kafkaProducer).sendEvent(Topics.LESSONS_COMPLETED, lesson, new LessonCompleted(lesson, DANA));
     }
 
     @Test
@@ -197,6 +200,6 @@ class BookingFlowTest {
 
         move(tutor(), lesson, "complete").andExpect(status().isConflict());
         assertEquals("REQUESTED", storedStatus(lesson));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM outbox", Integer.class));
+        verifyNoInteractions(kafkaProducer);
     }
 }

@@ -8,7 +8,7 @@ import com.endev.tutoring.mapper.LessonMapper;
 import com.endev.tutoring.model.Lesson;
 import com.endev.tutoring.model.LessonStatus;
 import com.endev.tutoring.messaging.LessonCompleted;
-import com.endev.tutoring.messaging.Outbox;
+import com.endev.tutoring.messaging.KafkaProducer;
 import com.endev.tutoring.messaging.Topics;
 import com.endev.tutoring.repository.LessonRepository;
 import com.endev.tutoring.security.Caller;
@@ -38,12 +38,12 @@ public class LessonWorkflowService {
 
     private final LessonRepository lessons;
     private final LessonService moves;
-    private final Outbox outbox;
+    private final KafkaProducer kafkaProducer;
 
-    public LessonWorkflowService(LessonRepository lessons, LessonService moves, Outbox outbox) {
+    public LessonWorkflowService(LessonRepository lessons, LessonService moves, KafkaProducer kafkaProducer) {
         this.lessons = lessons;
         this.moves = moves;
-        this.outbox = outbox;
+        this.kafkaProducer = kafkaProducer;
     }
 
     // The actor is read from the checked token by the controller, never from a field of a request body.
@@ -87,9 +87,9 @@ public class LessonWorkflowService {
         }
         row.setStatus(LessonMapper.toText(to));
         lessons.flush();
-        // in the same transaction as the new status: the catalogue counts the lesson if, and only if, it is saved
+        // tell catalog-service, through Kafka, so the catalogue counts the lesson
         if (to == LessonStatus.COMPLETED && row.getTutorId() != null) {
-            outbox.add(Topics.LESSONS_COMPLETED, id, new LessonCompleted(id, row.getTutorId()));
+            kafkaProducer.sendEvent(Topics.LESSONS_COMPLETED, id, new LessonCompleted(id, row.getTutorId()));
         }
         log.info("lesson {} {} by {}", lesson.businessKey().value(), to.name().toLowerCase(Locale.ROOT),
                 actor.username());

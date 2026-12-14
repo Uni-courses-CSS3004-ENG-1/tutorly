@@ -1,5 +1,10 @@
 # Changelog
 
+## Simpler Kafka
+- One `KafkaProducer` class sends events straight to Kafka, like a plain Spring Kafka project
+- Removed the transactional outbox, its relay and the dead-letter (`.DLT`) topics; new migrations drop the outbox table
+- `compose.yaml` written out plainly: no YAML anchors, each service's settings in one place
+
 ## Microservices
 - Split into auth-service, catalog-service and booking-service, plus a common library
 - Database per service: auth-db, catalog-db, booking-db (three PostgreSQL servers)

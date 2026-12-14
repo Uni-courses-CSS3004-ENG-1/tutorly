@@ -3,7 +3,7 @@ package com.endev.tutoring.service;
 import com.endev.tutoring.exception.DuplicateEmailException;
 import com.endev.tutoring.exception.TutorNotFoundException;
 import com.endev.tutoring.mapper.TutorMapper;
-import com.endev.tutoring.messaging.Outbox;
+import com.endev.tutoring.messaging.KafkaProducer;
 import com.endev.tutoring.messaging.ProfileCreated;
 import com.endev.tutoring.messaging.Topics;
 import com.endev.tutoring.model.Tutor;
@@ -25,12 +25,12 @@ public class TutorService {
 
     private final TutorRepository tutors;
     private final TaughtLessonRepository taught;
-    private final Outbox outbox;
+    private final KafkaProducer kafkaProducer;
 
-    public TutorService(TutorRepository tutors, TaughtLessonRepository taught, Outbox outbox) {
+    public TutorService(TutorRepository tutors, TaughtLessonRepository taught, KafkaProducer kafkaProducer) {
         this.tutors = tutors;
         this.taught = taught;
-        this.outbox = outbox;
+        this.kafkaProducer = kafkaProducer;
     }
 
     // POST /api/v1/tutors: a tutor without an account, with a new id
@@ -39,7 +39,7 @@ public class TutorService {
         return create(new Tutor(UUID.randomUUID(), name, email, subject, hourlyRate, ""));
     }
 
-    // The tutor row and a catalog.profiles event, in one transaction: booking-service learns the
+    // Save the tutor, then send a catalog.profiles event: booking-service learns the
     // tutor's name and price from that event, and can then book them.
     @Transactional
     public Tutor create(Tutor tutor) {
@@ -53,7 +53,7 @@ public class TutorService {
             }
             throw e;
         }
-        outbox.add(Topics.PROFILES, tutor.id(),
+        kafkaProducer.sendEvent(Topics.PROFILES, tutor.id(),
                 new ProfileCreated(tutor.id(), ApiSecurity.TUTOR, tutor.name(), tutor.hourlyRate()));
         return tutor;
     }

@@ -5,7 +5,7 @@ import com.endev.tutoring.exception.DuplicateEmailException;
 import com.endev.tutoring.exception.DuplicateUsernameException;
 import com.endev.tutoring.exception.InvalidSignUpException;
 import com.endev.tutoring.messaging.AccountRegistered;
-import com.endev.tutoring.messaging.Outbox;
+import com.endev.tutoring.messaging.KafkaProducer;
 import com.endev.tutoring.messaging.Topics;
 import com.endev.tutoring.model.Account;
 import com.endev.tutoring.model.SignUp;
@@ -21,22 +21,20 @@ import java.util.UUID;
 
 // Sign-up and account lookup for the app_user table.
 //
-// The profile (name, subject, price) lives in catalog-service, in another database, so it cannot be
-// written in this transaction. Instead one transaction writes two rows here:
-//   1. the account, with a new profile id
-//   2. an "accounts.registered" event in the outbox, carrying that id and the profile fields
-// Both are saved or neither is. OutboxRelay sends the event to Kafka, and catalog-service makes the
-// tutor or student row with the same id a moment later.
+// The profile (name, subject, price) lives in catalog-service, in another database. So sign-up:
+//   1. saves the account here, with a new profile id
+//   2. sends an "accounts.registered" event to Kafka with that id and the profile fields
+// catalog-service reads the event and makes the tutor or student row with the same id a moment later.
 @Service
 public class AccountService {
 
     private final AccountRepository accounts;
-    private final Outbox outbox;
+    private final KafkaProducer kafkaProducer;
     private final PasswordEncoder passwordEncoder;
 
-    public AccountService(AccountRepository accounts, Outbox outbox, PasswordEncoder passwordEncoder) {
+    public AccountService(AccountRepository accounts, KafkaProducer kafkaProducer, PasswordEncoder passwordEncoder) {
         this.accounts = accounts;
-        this.outbox = outbox;
+        this.kafkaProducer = kafkaProducer;
         this.passwordEncoder = passwordEncoder;
     }
 
@@ -83,8 +81,8 @@ public class AccountService {
             throw e;
         }
 
-        // 2. the event, in the same transaction: if this fails, the account above is rolled back too
-        outbox.add(Topics.ACCOUNTS_REGISTERED, profileId, tutor
+        // 2. tell catalog-service, through Kafka, to make the profile
+        kafkaProducer.sendEvent(Topics.ACCOUNTS_REGISTERED, profileId, tutor
                 ? new AccountRegistered(profileId, signUp.role(), signUp.name(), signUp.email(),
                         signUp.subject(), signUp.hourlyRate(), signUp.bio() == null ? "" : signUp.bio())
                 : new AccountRegistered(profileId, signUp.role(), signUp.name(), signUp.email(),

@@ -57,7 +57,6 @@ class TutorStudentApiTest {
     void cleanRows() {
         // the test schema of catalog-db holds only test rows: start from empty tables
         jdbc.update("DELETE FROM taught_lesson");
-        jdbc.update("DELETE FROM outbox");
         jdbc.update("DELETE FROM student");
         jdbc.update("DELETE FROM tutor");
     }
